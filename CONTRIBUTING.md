@@ -12,9 +12,10 @@ scripts/test.sh                 # no hardware or display needed
 ./bin/rikosd --mock gui         # try the app without a monitor
 ```
 
-Requirements are listed in the [README](README.md#requirements). The CLI and
-tests need only Python 3.11+; the GUI and OSD additionally need PyGObject with
-GTK 4, libadwaita and GTK 3.
+Requirements and setup are listed in the
+[installation guide](docs/installation.md#requirements). The CLI and tests
+need only Python 3.11+; the GUI and OSD additionally need PyGObject with GTK 4,
+libadwaita and GTK 3.
 
 ## Before opening a pull request
 

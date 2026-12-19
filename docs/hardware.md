@@ -1,0 +1,71 @@
+# Hardware notes
+
+## Tested on
+
+- Riitek 15.6" 1080p portable monitor (EDID `RTK` `0x1920`, stock Realtek
+  scaler firmware, RealTek DDC controller `0x09`).
+- NVIDIA GTX 1050 Mobile (`nvidia` 580 drivers), HDMI, `/dev/i2c-9`.
+- Debian/Ubuntu, Python 3.14, PyGObject, GTK 4 + libadwaita, GTK 3, GNOME
+  Wayland + XWayland.
+
+The VCP table and safety rules are tuned for this firmware. Other
+Realtek-based portable monitors may share many controls but are untested —
+use `--mock`, `rikosd caps` and `rikosd probe` to explore them safely.
+
+Initial hardware/DDC findings are documented in
+[`FINDINGS.md`](../FINDINGS.md); raw captures are in
+[`captures/`](../captures).
+
+## Verified controls on this monitor
+
+| VCP | Control | Observed | Notes |
+|---|---|---|---|
+| `0x10` | Brightness | `100 / 100` % | safe write verified |
+| `0x12` | Contrast | `100 / 100` % | |
+| `0x87` | Sharpness | `2 / 4` | |
+| `0x62` | Volume | `14 / 100` % | undeclared in capabilities |
+| `0x14` | Color preset | User 1 (`0x0B`) | sRGB, Native, 5000K, 6500K, 7500K, 9300K, User 1 |
+| `0x0C` | Color temperature | 6500 K (`35`, max `63`) | read-only; 3000 K + value × 100 K |
+| `0x16/0x18/0x1A` | RGB gain | `50 / 100` | |
+| `0x6C/0x6E/0x70` | RGB black level | `80 / 100` | undeclared in capabilities |
+| `0xCC` | OSD language | English (`0x02`) | zh-TW, en, fr, de, ja, es, zh-CN |
+| `0x60` | Input source | HDMI-1 (`0x11`) | locked behind `--force` |
+| `0xD6` | Power mode | DPM On, DPMS Off | locked behind `--force` |
+| `0xCA` | OSD/button control | `0x0001` | locked behind `--force` |
+
+Unsupported/broken on this unit: `0xC0` (malformed response), `0x7E`
+(timeout), `0xFD`/`0xFF` unsupported. Identity reads (`0xC8` RealTek `0x09`,
+`0xC9` firmware `0.1`, `0xDF` VCP `2.2`, `0xB6` LCD, `0xB2` RGB vertical
+stripe, panel type, etc.) are shown by `rikosd info` and `status --all`.
+
+## Limitations and notes
+
+- The custom OSD is a **host-side overlay**. The monitor's internal
+  OSD/firmware is unchanged; the factory OSD is still what the monitor's own
+  buttons bring up (VCP `0xCA` reports OSD disabled, button events enabled).
+- Stock firmware declares only 28 VCPs and the capabilities read is slow
+  (~2 s, 10-char fragments), hence the on-disk cache. It also declares
+  nonexistent inputs for `0x60`.
+- Volume (`0x62`) and RGB black levels (`0x6C/0x6E/0x70`) work but are absent
+  from the advertised capabilities.
+- The OSD overlay needs an X server or XWayland; native Wayland cannot
+  position windows absolutely. The GUI itself works under Wayland.
+- GUI requires GTK 4 + libadwaita; OSD requires GTK 3. CLI-only usage has no
+  GUI dependencies.
+- Touchscreen input was not enumerated in the HDMI-only hookup; connect the
+  USB touch cable or use a full-feature USB-C connection to inspect it.
+- `/dev/i2c-*` permissions are temporary until the udev rule is installed
+  ([Installation](installation.md#permissions)).
+
+## Firmware / teardown phase
+
+Planned next stage, only after physical teardown and identification:
+
+1. Photograph and identify the scaler marking, SPI flash package/part number,
+   panel label, touch controller/flex and button board.
+2. Obtain a **full flash backup** before any write; verify the read against
+   the flash ID/known data.
+3. Treat ISP-over-HDMI tools (e.g. Windows-only RTD2556/JG2555TB-oriented
+   tools) as unverified on this unit until identification and backup succeed.
+4. Keep the host-side controller usable throughout — it only uses standard
+   DDC/CI and makes no persistent firmware changes.
