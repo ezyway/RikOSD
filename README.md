@@ -1,6 +1,7 @@
 # RikOSD
 
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
+[![tests](https://github.com/ezyway/RikOSD/actions/workflows/tests.yml/badge.svg)](https://github.com/ezyway/RikOSD/actions/workflows/tests.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![Platform: Linux](https://img.shields.io/badge/platform-Linux-lightgrey.svg)](#requirements)
 
