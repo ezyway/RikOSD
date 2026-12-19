@@ -46,7 +46,7 @@ scripts/                   setup-deps.sh, test.sh, install-udev.sh, install-user
                            install-gnome-shortcuts.py
 packaging/                 udev rule, .desktop file, systemd user service
 assets/rikosd.svg          App icon
-docs/                      Guides (installation, CLI, GUI, OSD, configuration, hardware, development)
+docs/                      Guides (installation, CLI, GUI, OSD, configuration, hardware, firmware, development)
 docs/screenshots/          GUI and OSD screenshots used in the docs
 captures/                  Raw EDID/DDC captures and ddcutil reference output
 FINDINGS.md                Initial hardware/DDC findings

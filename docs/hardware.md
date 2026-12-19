@@ -59,12 +59,15 @@ stripe, panel type, etc.) are shown by `rikosd info` and `status --all`.
 
 ## Firmware / teardown phase
 
-Planned next stage, only after physical teardown and identification:
+Planned next stage, only after physical teardown and identification. Research
+notes, community ISP paths, flash backup procedure and the teardown checklist
+are in [Firmware research](firmware.md) — research only, with no firmware
+tools in RikOSD yet:
 
 1. Photograph and identify the scaler marking, SPI flash package/part number,
    panel label, touch controller/flex and button board.
-2. Obtain a **full flash backup** before any write; verify the read against
-   the flash ID/known data.
+2. Obtain a **full flash backup** before any write; dump twice, compare
+   hashes/JEDEC ID, keep multiple copies.
 3. Treat ISP-over-HDMI tools (e.g. Windows-only RTD2556/JG2555TB-oriented
    tools) as unverified on this unit until identification and backup succeed.
 4. Keep the host-side controller usable throughout — it only uses standard

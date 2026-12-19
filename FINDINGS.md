@@ -61,5 +61,5 @@ Unsupported/broken: 0xC0 usage time (returns malformed response), 0x7E trapezoid
 ## Next steps
 
 1. Host-side custom OSD overlay using DDC/CI for real controls (safe, reversible). **Done:** see `README.md` — RikOSD provides the CLI, GTK4 controller app, GTK3 OSD daemon, and packaging/install scripts in this repository.
-2. Firmware route: identify scaler + SPI flash + panel; full backup before any write. Community RTD tools target RTD2556/JG2555TB, with a Windows-only HDMI GFX-I2C ISP path on NVIDIA GPUs (`Dizi0/RTD-Firmwares`, `roufsweb/portable-display`). Treat ISP-over-HDMI as unverified on this exact unit until identified/backed up.
+2. Firmware route: identify scaler + SPI flash + panel; full backup before any write. Community RTD tools target RTD2556/JG2555TB, with a Windows-only HDMI GFX-I2C ISP path on NVIDIA GPUs (`Dizi0/RTD-Firmwares`, `roufsweb/portable-display`). Treat ISP-over-HDMI as unverified on this exact unit until identified/backed up. Research notes, access paths, backup procedure and teardown checklist: [`docs/firmware.md`](docs/firmware.md) (research only; RikOSD does not implement ISP/flash tools).
 3. Temporary I2C permissions (`chmod a+rw /dev/i2c-8 /dev/i2c-9`) reset on reboot; install a udev rule / i2c group for persistence with `sudo scripts/install-udev.sh`.
