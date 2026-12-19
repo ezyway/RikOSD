@@ -261,6 +261,54 @@ class MonitorWriteTests(MockMonitorTestCase):
         self.assertEqual(self.monitor.device.transport.writes, [])
         self.assertEqual(self.monitor.device.transport.state, MOCK_STATE)
 
+    def test_timing_report(self):
+        report = self.monitor.timing_report()
+        self.assertAlmostEqual(report.h_freq_khz, 67.50)
+        self.assertAlmostEqual(report.v_freq_hz, 60.00)
+        self.assertTrue(report.h_sync_positive)
+        self.assertTrue(report.v_sync_positive)
+
+    def test_capture_and_apply_profile(self):
+        captured = self.monitor.capture_profile(("brightness", "volume", "color_preset"))
+        self.assertEqual(captured, {"brightness": 95, "volume": 14, "color_preset": "User 1"})
+
+        # Applying the same profile skips writes completely.
+        res = self.monitor.apply_profile(captured)
+        self.assertEqual([changed for _r, changed in res], [False, False, False])
+        self.assertEqual(self.monitor.device.transport.writes, [])
+
+        # Mixed profile only writes changed controls.
+        res = self.monitor.apply_profile({"brightness": 40, "volume": 14, "color_preset": "5000 K"})
+        self.assertEqual([changed for _r, changed in res], [True, False, True])
+        self.assertEqual(self.monitor.read("brightness").value, 40)
+        self.assertEqual(self.monitor.read("color_preset").value, 0x04)
+
+    def test_apply_profile_validates_all_before_writing(self):
+        before = list(self.monitor.device.transport.writes)
+        with self.assertRaises(SafetyError):
+            self.monitor.apply_profile({"brightness": 30, "input_source": 0x12})
+        self.assertEqual(self.monitor.device.transport.writes, before)
+
+    def test_device_guard_uses_bus_lock_and_is_reentrant(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        monitor = Monitor.open(mock=True, timing=Timing.instant())
+        self.addCleanup(monitor.close)
+        monitor.mock = False
+        monitor.bus = 99
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_file = Path(tmp) / "i2c-bus-99.lock"
+            with mock.patch("rikosd.monitor.bus_lock_path", return_value=lock_file):
+                with monitor._device_guard():
+                    self.assertTrue(lock_file.exists())
+                    with monitor._device_guard():
+                        self.assertEqual(monitor._bus_lock_depth, 2)
+                    self.assertEqual(monitor._bus_lock_depth, 1)
+                self.assertEqual(monitor._bus_lock_depth, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

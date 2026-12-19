@@ -6,12 +6,22 @@ import argparse
 import json
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 from . import APP_NAME, __version__
-from .config import load_config, resolve_bus
+from .config import (
+    all_profiles,
+    delete_profile,
+    load_config,
+    profiles_path,
+    resolve_bus,
+    save_profile,
+    validate_profile_name,
+)
 from .display import list_i2c_buses
 from .errors import (
+    ConfigError,
     DdcError,
     MonitorNotFoundError,
     PermissionDeniedError,
@@ -28,8 +38,8 @@ from .features import (
     parse_feature_token,
     safety_reason,
 )
-from .ipc import osd_message_for_reading, send_message, show_osd
-from .monitor import CONTROL_KEYS, Monitor, Reading
+from .ipc import osd_message_for_reading, send_message, show_osd, toggle_osd_menu
+from .monitor import CONTROL_KEYS, PROFILE_KEYS, Monitor, Reading
 
 WATCH_DEFAULT_KEYS = ("brightness", "contrast", "volume", "sharpness")
 
@@ -41,8 +51,12 @@ examples:
   rikosd set brightness 80             write a safe control (verified)
   rikosd adjust brightness -5 --osd    lower by 5 and pop the custom OSD
   rikosd set color_preset "6500 K"     menu features accept labels
-  rikosd probe 0xc0 0xf1               raw VCP probe (read-only)
-  rikosd watch --interval 1.0          watch controls for changes
+  rikosd timing                        query live DDC/CI timing report (0x07)
+  rikosd probe --all --save base.json  sweep all VCP codes and save baseline
+  rikosd probe --all --diff base.json  spot codes changed by monitor buttons
+  rikosd watch --osd --new-control     watch controls and pop custom OSD
+  rikosd profile apply night --osd     apply a saved scene profile
+  rikosd osd menu                      toggle the interactive floating OSD menu
   rikosd osd demo                      show sample OSD cards
   rikosd gui                           launch the GTK4 controller app
 """
@@ -151,11 +165,45 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("caps", parents=[common], help="read and parse the MCCS capabilities string")
     p.set_defaults(func=cmd_caps)
 
+    p = sub.add_parser(
+        "timing", parents=[common], help="query the live DDC/CI timing report (opcode 0x07)"
+    )
+    p.add_argument("--raw", action="store_true", help="show the raw response frame")
+    p.set_defaults(func=cmd_timing)
+
     p = sub.add_parser("probe", parents=[common], help="raw-probe VCP codes (read-only, tolerant)")
     p.add_argument(
         "codes",
         nargs="*",
         help="VCP codes/names to probe; omit to probe every known code",
+    )
+    p.add_argument(
+        "--all",
+        action="store_true",
+        help="sweep the full 0x00..0xFF VCP range (defaults to --attempts 1)",
+    )
+    p.add_argument(
+        "--attempts",
+        type=int,
+        default=None,
+        help="max read attempts per code (default: 2, or 1 with --all)",
+    )
+    p.add_argument(
+        "--only-supported",
+        action="store_true",
+        help="only print supported VCP codes (useful with --all)",
+    )
+    p.add_argument(
+        "--save",
+        default=None,
+        metavar="PATH",
+        help="save the probe snapshot as JSON for later comparison",
+    )
+    p.add_argument(
+        "--diff",
+        default=None,
+        metavar="PATH",
+        help="compare current results against a saved probe snapshot",
     )
     p.set_defaults(func=cmd_probe)
 
@@ -178,7 +226,49 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="features to watch (default: brightness contrast volume sharpness)",
     )
+    p.add_argument(
+        "--osd",
+        action="store_true",
+        help="pop the custom OSD card when a watched control changes",
+    )
+    p.add_argument(
+        "--new-control",
+        action="store_true",
+        help="also poll VCP 0x02 (new control value) for physical button events",
+    )
     p.set_defaults(func=cmd_watch)
+
+    p = sub.add_parser("profile", parents=[common], help="manage and apply saved scene profiles")
+    prof_sub = p.add_subparsers(dest="profile_command", metavar="SUBCOMMAND")
+    prof_sub.required = True
+
+    pr = prof_sub.add_parser("list", parents=[common], help="list available profiles")
+    pr.set_defaults(func=cmd_profile_list)
+
+    pr = prof_sub.add_parser("show", parents=[common], help="show one profile's settings")
+    pr.add_argument("name", help="profile name")
+    pr.set_defaults(func=cmd_profile_show)
+
+    pr = prof_sub.add_parser("apply", parents=[common], help="apply a profile to the monitor")
+    pr.add_argument("name", help="profile name")
+    pr.add_argument("--force", action="store_true", help="allow dangerous/unknown/read-only writes")
+    pr.add_argument("--no-verify", action="store_true", help="do not read back to verify")
+    pr.add_argument("--osd", action="store_true", help="pop the custom OSD with the profile name")
+    pr.set_defaults(func=cmd_profile_apply)
+
+    pr = prof_sub.add_parser("save", parents=[common], help="save current monitor settings as a profile")
+    pr.add_argument("name", help="profile name")
+    pr.add_argument(
+        "--controls",
+        nargs="+",
+        default=None,
+        help="controls to capture (default: safe display, audio and color controls)",
+    )
+    pr.set_defaults(func=cmd_profile_save)
+
+    pr = prof_sub.add_parser("delete", parents=[common], help="delete a saved profile from profiles.json")
+    pr.add_argument("name", help="profile name")
+    pr.set_defaults(func=cmd_profile_delete)
 
     p = sub.add_parser("save", parents=[common], help="ask the monitor to save current settings")
     p.set_defaults(func=cmd_save)
@@ -222,6 +312,15 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--interval", type=float, default=1.15, help="seconds each card stays")
     o.add_argument("--timeout", type=int, default=1000, help="auto-hide ms per card")
     o.set_defaults(func=cmd_osd_demo)
+
+    o = osd_sub.add_parser(
+        "menu", parents=[common], help="toggle the interactive floating OSD menu"
+    )
+    menu_mode = o.add_mutually_exclusive_group()
+    menu_mode.add_argument("--open", action="store_true", help="open the menu instead of toggling")
+    menu_mode.add_argument("--close", action="store_true", help="close the menu if open")
+    o.add_argument("--no-autostart", action="store_true", help="fail if the daemon is not running")
+    o.set_defaults(func=cmd_osd_menu)
 
     o = osd_sub.add_parser("hide", parents=[common], help="hide the OSD immediately")
     o.set_defaults(func=cmd_osd_hide)
@@ -557,28 +656,189 @@ def cmd_caps(args: argparse.Namespace, opts: Options) -> int:
     return 0
 
 
+def cmd_timing(args: argparse.Namespace, opts: Options) -> int:
+    with _open(opts) as monitor:
+        report = monitor.timing_report()
+    if opts.json:
+        _print_json(report.to_dict())
+        return 0
+    flags = []
+    if report.out_of_range:
+        flags.append("out-of-range")
+    if report.unstable:
+        flags.append("unstable")
+    flag_text = ", ".join(flags) if flags else "ok"
+    print(f"Timing report (DDC/CI opcode 0x07 -> 0x4E):")
+    print(f"  H frequency : {report.h_freq_khz:.2f} kHz  (raw {report.h_freq_raw})")
+    print(f"  V frequency : {report.v_freq_hz:.2f} Hz  (raw {report.v_freq_raw})")
+    print(
+        f"  Sync        : H{'+' if report.h_sync_positive else '-'} "
+        f"V{'+' if report.v_sync_positive else '-'}  "
+        f"(status 0x{report.status:02X}, {flag_text})"
+    )
+    if args.raw:
+        print(f"  raw: {' '.join(f'{b:02x}' for b in report.raw)}")
+    return 0
+
+
 def _probe_targets(args: argparse.Namespace) -> list[Any]:
+    if getattr(args, "all", False):
+        return list(range(0x00, 0x100))
     if args.codes:
         return list(args.codes)
     codes: list[int] = sorted({f.code for f in FEATURES} | {0x62, 0x6C, 0x6E, 0x70})
     return codes
 
 
+def _load_probe_snapshot(path_str: str) -> list[dict[str, Any]]:
+    path = Path(path_str).expanduser()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"cannot read probe snapshot {path}: {exc}") from exc
+    if isinstance(raw, list):
+        return [item for item in raw if isinstance(item, dict)]
+    if isinstance(raw, dict) and isinstance(raw.get("results"), list):
+        return [item for item in raw["results"] if isinstance(item, dict)]
+    raise ValueError(f"invalid probe snapshot format in {path}")
+
+
+def _save_probe_snapshot(path_str: str, connection: str, rows: list[dict[str, Any]]) -> Path:
+    path = Path(path_str).expanduser()
+    payload = {
+        "saved_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "connection": connection,
+        "results": rows,
+    }
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    except OSError as exc:
+        raise ValueError(f"cannot write probe snapshot {path}: {exc}") from exc
+    return path
+
+
+def _row_state(row: dict[str, Any]) -> str:
+    if not row.get("ok"):
+        return "error"
+    return "supported" if row.get("supported") else "unsupported"
+
+
+def diff_probe_results(
+    baseline_rows: list[dict[str, Any]],
+    current_rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Return differences between two probe result lists keyed by VCP code."""
+    before = {str(r.get("code", "")).upper(): r for r in baseline_rows if r.get("code")}
+    after = {str(r.get("code", "")).upper(): r for r in current_rows if r.get("code")}
+    diffs: list[dict[str, Any]] = []
+    for code_key in sorted(set(before) | set(after), key=lambda k: int(k, 16) if k.startswith("0X") else 0):
+        old = before.get(code_key)
+        new = after.get(code_key)
+        if old is None and new is not None:
+            diffs.append(
+                {
+                    "code": new["code"],
+                    "name": new.get("name", ""),
+                    "change": "added",
+                    "old": None,
+                    "new": {"state": _row_state(new), "value": new.get("value"), "max": new.get("max")},
+                }
+            )
+            continue
+        if new is None and old is not None:
+            diffs.append(
+                {
+                    "code": old["code"],
+                    "name": old.get("name", ""),
+                    "change": "removed",
+                    "old": {"state": _row_state(old), "value": old.get("value"), "max": old.get("max")},
+                    "new": None,
+                }
+            )
+            continue
+        assert old is not None and new is not None
+        old_sig = (_row_state(old), old.get("value"), old.get("max"))
+        new_sig = (_row_state(new), new.get("value"), new.get("max"))
+        if old_sig != new_sig:
+            diffs.append(
+                {
+                    "code": new["code"],
+                    "name": new.get("name", old.get("name", "")),
+                    "change": "changed",
+                    "old": {"state": old_sig[0], "value": old_sig[1], "max": old_sig[2]},
+                    "new": {"state": new_sig[0], "value": new_sig[1], "max": new_sig[2]},
+                }
+            )
+    return diffs
+
+
 def cmd_probe(args: argparse.Namespace, opts: Options) -> int:
+    if args.attempts is not None and args.attempts < 1:
+        print("rikosd: --attempts must be >= 1", file=sys.stderr)
+        return 2
+    if args.all and args.codes:
+        print("rikosd: cannot combine --all with explicit VCP codes", file=sys.stderr)
+        return 2
+    baseline_rows = _load_probe_snapshot(args.diff) if args.diff else None
+    attempts = args.attempts if args.attempts is not None else (1 if args.all else 2)
+    partial_diff = bool(baseline_rows is not None and not args.all and args.codes)
+    if args.all:
+        targets: list[Any] = list(range(0x00, 0x100))
+    elif args.codes:
+        targets = list(args.codes)
+    elif baseline_rows is not None:
+        targets = [row["code"] for row in baseline_rows if row.get("code")]
+        if args.attempts is None and len(targets) > 64:
+            attempts = 1
+    else:
+        targets = _probe_targets(args)
     results = []
     with _open(opts) as monitor:
-        for token in _probe_targets(args):
+        connection = monitor.connection_label()
+        for token in targets:
             try:
-                result = monitor.probe(token)
+                result = monitor.probe(token, attempts=attempts)
             except ValueError as exc:
                 print(f"rikosd: {exc}", file=sys.stderr)
                 return 2
             results.append(result)
+    rows = [r.to_dict() for r in results]
+    if args.save:
+        _save_probe_snapshot(args.save, connection, rows)
+
+    if baseline_rows is not None:
+        diffs = diff_probe_results(baseline_rows, rows)
+        if partial_diff:
+            diffs = [d for d in diffs if d["change"] != "removed"]
+        if opts.json:
+            _print_json({"baseline": args.diff, "diffs": diffs, "results": rows})
+        elif not diffs:
+            print(f"No differences vs {args.diff} ({len(rows)} code(s) probed).")
+        else:
+            print(f"Differences vs {args.diff} ({len(diffs)} change(s)):")
+            print(f"{'VCP':<6} {'Name':<24} {'Change':<10} Details")
+            for d in diffs:
+                old = d["old"]
+                new = d["new"]
+                if d["change"] == "added":
+                    detail = f"-> {new['state']} ({new['value']} / {new['max']})"
+                elif d["change"] == "removed":
+                    detail = f"{old['state']} ({old['value']} / {old['max']}) -> (not probed)"
+                elif old["state"] != new["state"]:
+                    detail = f"{old['state']} -> {new['state']} ({new['value']} / {new['max']})"
+                else:
+                    detail = f"{old['value']} / {old['max']} -> {new['value']} / {new['max']}"
+                print(f"{d['code']:<6} {d['name']:<24} {d['change']:<10} {detail}")
+        return 0 if any(r.ok for r in results) else 1
+
     if opts.json:
-        _print_json([r.to_dict() for r in results])
+        _print_json(rows)
     else:
         print(f"{'VCP':<6} {'Name':<24} {'State':<12} {'Value':<18} Raw")
         for r in results:
+            if args.only_supported and not (r.ok and r.supported):
+                continue
             if r.ok and r.supported:
                 state = "ok"
                 value = f"{r.value} / {r.max_value}"
@@ -593,7 +853,8 @@ def cmd_probe(args: argparse.Namespace, opts: Options) -> int:
         supported = sum(1 for r in results if r.ok and r.supported)
         unsupported = sum(1 for r in results if r.ok and not r.supported)
         errors = sum(1 for r in results if not r.ok)
-        print(f"\n{supported} supported, {unsupported} unsupported, {errors} error(s)")
+        extra = f" (saved to {args.save})" if args.save else ""
+        print(f"\n{supported} supported, {unsupported} unsupported, {errors} error(s){extra}")
     return 0 if any(r.ok for r in results) else 1
 
 
@@ -601,21 +862,25 @@ def cmd_watch(args: argparse.Namespace, opts: Options) -> int:
     if args.interval <= 0:
         print("rikosd: --interval must be positive", file=sys.stderr)
         return 2
-    keys = tuple(args.codes) if args.codes else WATCH_DEFAULT_KEYS
+    keys = list(args.codes) if args.codes else list(WATCH_DEFAULT_KEYS)
     # Validate feature names before touching the I2C bus so typos fail fast.
+    parsed_codes: list[int] = []
     for key in keys:
         try:
-            parse_feature_token(key)
+            parsed_codes.append(parse_feature_token(key))
         except ValueError as exc:
             print(f"rikosd: {exc}", file=sys.stderr)
             return 2
+    if args.new_control and 0x02 not in parsed_codes:
+        keys.append("new_control_value")
+    key_tuple = tuple(keys)
     with _open(opts) as monitor:
         inc = 100
-        previous = monitor.snapshot(keys)
+        previous = monitor.snapshot(key_tuple)
         inc = monitor.color_temp_increment
         if not opts.json:
             print(
-                f"Watching {len(keys)} control(s) on {monitor.connection_label()} "
+                f"Watching {len(key_tuple)} control(s) on {monitor.connection_label()} "
                 f"every {args.interval:g}s (Ctrl-C to stop)",
                 flush=True,
             )
@@ -628,7 +893,7 @@ def cmd_watch(args: argparse.Namespace, opts: Options) -> int:
         try:
             while True:
                 time.sleep(args.interval)
-                current = monitor.snapshot(keys)
+                current = monitor.snapshot(key_tuple)
                 inc = monitor.color_temp_increment
                 polls += 1
                 stamp = time.strftime("%H:%M:%S")
@@ -660,6 +925,8 @@ def cmd_watch(args: argparse.Namespace, opts: Options) -> int:
                                 + ("  [error]" if r.error else ""),
                                 flush=True,
                             )
+                        if args.osd and r.ok:
+                            _show_osd_for_reading(monitor, r, opts)
                 previous = current
                 if args.count and polls >= args.count:
                     break
@@ -667,6 +934,120 @@ def cmd_watch(args: argparse.Namespace, opts: Options) -> int:
             if not opts.json:
                 print("\nStopped.", file=sys.stderr)
     return 0
+
+
+# -- profile commands -------------------------------------------------------
+
+
+def cmd_profile_list(args: argparse.Namespace, opts: Options) -> int:
+    profiles = all_profiles(opts.config, cfg_file=opts.config_path)
+    if opts.json:
+        _print_json(
+            [
+                {"name": name, "source": source, "values": values}
+                for name, (source, values) in profiles.items()
+            ]
+        )
+        return 0
+    if not profiles:
+        print("No profiles defined yet. Capture one with: rikosd profile save <name>")
+        return 0
+    print(f"{'Profile':<18} {'Source':<15} Settings")
+    for name, (source, values) in profiles.items():
+        summary = ", ".join(f"{k}={v}" for k, v in values.items())
+        print(f"{name:<18} {source:<15} {summary}")
+    return 0
+
+
+def cmd_profile_show(args: argparse.Namespace, opts: Options) -> int:
+    name = validate_profile_name(args.name)
+    profiles = all_profiles(opts.config, cfg_file=opts.config_path)
+    entry = profiles.get(name)
+    if entry is None:
+        print(f"rikosd: unknown profile {name!r}", file=sys.stderr)
+        return 1
+    source, values = entry
+    if opts.json:
+        _print_json({"name": name, "source": source, "values": values})
+        return 0
+    print(f"Profile {name} ({source}):")
+    for key, val in values.items():
+        print(f"  {key:<20} {val}")
+    return 0
+
+
+def cmd_profile_apply(args: argparse.Namespace, opts: Options) -> int:
+    name = validate_profile_name(args.name)
+    profiles = all_profiles(opts.config, cfg_file=opts.config_path)
+    entry = profiles.get(name)
+    if entry is None:
+        print(f"rikosd: unknown profile {name!r}", file=sys.stderr)
+        return 1
+    _source, values = entry
+    with _open(opts) as monitor:
+        results = monitor.apply_profile(values, force=args.force, verify=not args.no_verify)
+        inc = monitor.color_temp_increment
+    if args.osd:
+        changed_count = sum(1 for _, changed in results if changed)
+        detail = name if changed_count else f"{name} (already set)"
+        reply = show_osd(
+            title="Profile",
+            value_text=detail,
+            fraction=None,
+            icon="preferences-desktop-display-symbolic",
+            accent=opts.config.get("osd", {}).get("accent"),
+        )
+        if not reply.get("ok"):
+            print(f"rikosd: warning: OSD failed: {reply.get('error', 'unknown error')}", file=sys.stderr)
+    if opts.json:
+        _print_json(
+            {
+                "profile": name,
+                "applied": [
+                    {**reading.to_dict(color_temp_increment=inc), "changed": changed}
+                    for reading, changed in results
+                ],
+            }
+        )
+        return 0
+    changed_count = sum(1 for _, changed in results if changed)
+    print(f"Applied profile {name} ({changed_count} changed, {len(results) - changed_count} unchanged):")
+    for reading, changed in results:
+        tag = "updated" if changed else "unchanged"
+        print(f"  {reading.name:<20} {reading.text(color_temp_increment=inc):<16} [{tag}]")
+    return 0
+
+
+def cmd_profile_save(args: argparse.Namespace, opts: Options) -> int:
+    name = validate_profile_name(args.name)
+    keys = tuple(args.controls) if args.controls else PROFILE_KEYS
+    for key in keys:
+        parse_feature_token(key)
+    with _open(opts) as monitor:
+        captured = monitor.capture_profile(keys)
+    if not captured:
+        print("rikosd: no supported controls read to save", file=sys.stderr)
+        return 1
+    dest = save_profile(name, captured, profiles_path(opts.config_path))
+    if opts.json:
+        _print_json({"name": name, "path": str(dest), "values": captured})
+        return 0
+    print(f"Saved profile {name!r} ({len(captured)} control(s)) to {dest}")
+    return 0
+
+
+def cmd_profile_delete(args: argparse.Namespace, opts: Options) -> int:
+    name = validate_profile_name(args.name)
+    dest = profiles_path(opts.config_path)
+    removed = delete_profile(name, dest)
+    if opts.json:
+        _print_json({"name": name, "deleted": removed, "path": str(dest)})
+        return 0 if removed else 1
+    if removed:
+        print(f"Deleted profile {name!r} from {dest}")
+        return 0
+    print(f"rikosd: profile {name!r} not found in {dest}", file=sys.stderr)
+    return 1
 
 
 def cmd_save(args: argparse.Namespace, opts: Options) -> int:
@@ -791,6 +1172,24 @@ def cmd_osd_demo(args: argparse.Namespace, opts: Options) -> int:
     return 0
 
 
+def cmd_osd_menu(args: argparse.Namespace, opts: Options) -> int:
+    action = "open" if args.open else ("close" if args.close else "toggle")
+    reply = toggle_osd_menu(
+        action=action,
+        mock=opts.mock,
+        bus=opts.bus,
+        autostart=not args.no_autostart,
+    )
+    if opts.json:
+        _print_json(reply)
+    elif reply.get("ok"):
+        state = "open" if reply.get("menu_visible") else "closed"
+        print(f"OSD menu {state}.")
+    else:
+        print(f"rikosd: OSD menu failed: {reply.get('error', 'unknown error')}", file=sys.stderr)
+    return 0 if reply.get("ok") else 1
+
+
 def cmd_osd_hide(args: argparse.Namespace, opts: Options) -> int:
     reply = send_message({"cmd": "hide"}, autostart=False)
     if opts.json:
@@ -863,6 +1262,9 @@ def main(argv: list[str] | None = None) -> int:
     except (MonitorNotFoundError, UnsupportedFeatureError, VerificationError, TransportError, DdcError) as exc:
         print(f"rikosd: {exc}", file=sys.stderr)
         return 1
+    except ConfigError as exc:
+        print(f"rikosd: {exc}", file=sys.stderr)
+        return 2
     except RikosdError as exc:
         print(f"rikosd: {exc}", file=sys.stderr)
         return 1

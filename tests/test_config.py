@@ -160,6 +160,7 @@ class RuntimePathTests(unittest.TestCase):
                 self.assertEqual(path.stat().st_mode & 0o777, 0o700)
                 self.assertEqual(C.socket_path(), path / "osd.sock")
                 self.assertEqual(C.daemon_log_path(), path / "osd.log")
+                self.assertEqual(C.bus_lock_path(9), path / "i2c-bus-9.lock")
 
     def test_runtime_dir_fallback_without_xdg(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -174,6 +175,66 @@ class RuntimePathTests(unittest.TestCase):
         root = C.repo_root()
         self.assertTrue((root / "bin" / "rikosd").exists())
         self.assertTrue((root / "src" / "rikosd" / "config.py").exists())
+
+
+class ProfileTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.cfg_file = self.dir / "config.toml"
+
+    def test_top_left_position_is_valid(self):
+        self.cfg_file.write_text('[osd]\nposition = "top-left"\n')
+        cfg = C.load_config(self.cfg_file, strict=True)
+        self.assertEqual(cfg["osd"]["position"], "top-left")
+
+    def test_config_profiles_and_validation(self):
+        self.cfg_file.write_text(
+            """
+[profiles.night]
+brightness = 25
+color_preset = "5000 K"
+
+[profiles.day]
+brightness = 90
+volume = 30
+"""
+        )
+        cfg = C.load_config(self.cfg_file, strict=True)
+        self.assertEqual(cfg["profiles"]["night"], {"brightness": 25, "color_preset": "5000 K"})
+        self.assertEqual(cfg["profiles"]["day"], {"brightness": 90, "volume": 30})
+
+        bad = self.dir / "bad.toml"
+        bad.write_text('[profiles.night]\nbrightness = true\n')
+        with self.assertRaises(ConfigError):
+            C.load_config(bad, strict=True)
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            cfg2 = C.load_config(bad)
+        self.assertEqual(cfg2["profiles"], {})
+
+    def test_saved_profiles_roundtrip_and_merge(self):
+        self.cfg_file.write_text('[profiles.night]\nbrightness = 20\n[profiles.day]\nbrightness = 85\n')
+        cfg = C.load_config(self.cfg_file, strict=True)
+        saved_path = C.profiles_path(self.cfg_file)
+        C.save_profile("night", {"brightness": 35, "volume": 10}, saved_path)
+        C.save_profile("movie", {"brightness": 60, "contrast": 95}, saved_path)
+
+        merged = C.all_profiles(cfg, cfg_file=self.cfg_file)
+        self.assertEqual(merged["day"], ("config.toml", {"brightness": 85}))
+        self.assertEqual(merged["night"], ("profiles.json", {"brightness": 35, "volume": 10}))
+        self.assertEqual(merged["movie"], ("profiles.json", {"brightness": 60, "contrast": 95}))
+
+        self.assertTrue(C.delete_profile("movie", saved_path))
+        self.assertFalse(C.delete_profile("missing", saved_path))
+        self.assertNotIn("movie", C.load_saved_profiles(saved_path))
+
+    def test_profile_name_validation(self):
+        self.assertEqual(C.validate_profile_name("night-mode_1.0"), "night-mode_1.0")
+        for bad in ("", "bad name", "../escape", "-leading"):
+            with self.assertRaises(ConfigError, msg=bad):
+                C.validate_profile_name(bad)
 
 
 if __name__ == "__main__":

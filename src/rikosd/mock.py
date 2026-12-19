@@ -19,6 +19,8 @@ from .protocol import (
     OP_GET_VCP_REPLY,
     OP_SAVE_SETTINGS,
     OP_SET_VCP,
+    OP_TIMING_REPLY,
+    OP_TIMING_REQUEST,
     request_checksum,
     response_checksum,
 )
@@ -77,6 +79,21 @@ MOCK_BROKEN_CODES = {0x7E, 0xC0}
 
 def _frame(opcode: int, payload: bytes) -> bytes:
     body = bytes([0x6E, 0x80 | (1 + len(payload)), opcode]) + payload
+    return body + bytes([response_checksum(body)])
+
+
+def _timing_frame(status: int, h_freq_raw: int, v_freq_raw: int) -> bytes:
+    # VESA DDC/CI Timing Report replies use length byte 0x06 (no 0x80 bit).
+    payload = bytes(
+        [
+            status & 0xFF,
+            (h_freq_raw >> 8) & 0xFF,
+            h_freq_raw & 0xFF,
+            (v_freq_raw >> 8) & 0xFF,
+            v_freq_raw & 0xFF,
+        ]
+    )
+    body = bytes([0x6E, 1 + len(payload), OP_TIMING_REPLY]) + payload
     return body + bytes([response_checksum(body)])
 
 
@@ -140,6 +157,9 @@ class MockTransport:
             text = self.capabilities.encode("ascii")[offset : offset + CAPS_FRAGMENT_MAX]
             frag = bytes([(offset >> 8) & 0xFF, offset & 0xFF]) + text
             self._pending = _frame(OP_CAPABILITIES_REPLY, frag)
+        elif opcode == OP_TIMING_REQUEST:
+            # Matches captured EDID DTD 1: 1920x1080 @ 60.00 Hz, 67.50 kHz, H+ V+.
+            self._pending = _timing_frame(0x03, 6750, 6000)
         elif opcode == OP_SAVE_SETTINGS:
             pass
         else:

@@ -18,15 +18,19 @@ from .errors import (
 )
 from .protocol import (
     CAPS_READ_LEN,
+    TIMING_READ_LEN,
     VCP_READ_LEN,
     CapabilitiesFragment,
+    TimingReport,
     VcpResponse,
     build_capabilities_request,
     build_get_vcp,
     build_save_settings,
     build_set_vcp,
+    build_timing_request,
     format_hex,
     parse_capabilities_fragment,
+    parse_timing_report,
     parse_vcp_response,
 )
 
@@ -222,6 +226,17 @@ class DdcDevice:
             if self.timing.caps_fragment_pause:
                 time.sleep(self.timing.caps_fragment_pause)
         return b"".join(chunks).decode("ascii", errors="replace").rstrip("\x00")
+
+    # -- timing ------------------------------------------------------------
+    def get_timing(self, *, attempts: int | None = None) -> TimingReport:
+        """Query the monitor's live signal timing (DDC/CI opcode 0x07)."""
+        request = build_timing_request()
+        return self._transact(
+            request,
+            TIMING_READ_LEN,
+            parse_timing_report,
+            attempts=attempts,
+        )
 
     # -- misc --------------------------------------------------------------
     def save_settings(self) -> None:

@@ -16,6 +16,7 @@ class RequestBuilderTests(unittest.TestCase):
         self.assertEqual(P.build_set_vcp(0x10, 0x5F), bytes.fromhex("51 84 03 10 00 5f f7"))
         self.assertEqual(P.build_capabilities_request(0), bytes.fromhex("51 83 f3 00 00 4f"))
         self.assertEqual(P.build_save_settings(), bytes.fromhex("51 81 0c b2"))
+        self.assertEqual(P.build_timing_request(), bytes.fromhex("51 81 07 b9"))
         self.assertEqual(
             P.build_table_read_request(0x10, 0),
             bytes.fromhex("51 84 e2 10 00 00 49"),
@@ -118,6 +119,41 @@ class ResponseParserTests(unittest.TestCase):
 
     def test_format_hex(self):
         self.assertEqual(P.format_hex(BRI[:3]), "6e 88 02")
+
+    def test_parse_timing_report(self):
+        # 67.50 kHz (6750 = 0x1A5E), 60.00 Hz (6000 = 0x1770), status 0x03 (H+ V+)
+        body = bytes.fromhex("6e 06 4e 03 1a 5e 17 70")
+        frame = body + bytes([P.response_checksum(body)])
+        report = P.parse_timing_report(frame + b"\x00\x00")
+        self.assertEqual(report.status, 0x03)
+        self.assertFalse(report.out_of_range)
+        self.assertFalse(report.unstable)
+        self.assertTrue(report.h_sync_positive)
+        self.assertTrue(report.v_sync_positive)
+        self.assertAlmostEqual(report.h_freq_khz, 67.50)
+        self.assertAlmostEqual(report.v_freq_hz, 60.00)
+        self.assertEqual(report.raw, frame)
+        d = report.to_dict()
+        self.assertEqual(d["h_sync"], "+")
+        self.assertEqual(d["v_sync"], "+")
+        self.assertEqual(d["h_freq_khz"], 67.5)
+        self.assertEqual(d["v_freq_hz"], 60.0)
+
+        # Flags + double 0x6E quirk + 0x86 length byte
+        flagged = bytes.fromhex("6e 86 4e c1 1a 5e 17 70")
+        flagged_frame = b"\x6e" + flagged + bytes([P.response_checksum(flagged)])
+        r2 = P.parse_timing_report(flagged_frame)
+        self.assertTrue(r2.out_of_range)
+        self.assertTrue(r2.unstable)
+        self.assertFalse(r2.h_sync_positive)
+        self.assertTrue(r2.v_sync_positive)
+
+        # Wrong opcode or wrong payload length rejected
+        with self.assertRaises(ProtocolError):
+            P.parse_timing_report(BRI)
+        bad_len = bytes.fromhex("6e 04 4e 03 1a 5e")
+        with self.assertRaises(ProtocolError):
+            P.parse_timing_report(bad_len + bytes([P.response_checksum(bad_len)]))
 
 
 if __name__ == "__main__":

@@ -118,6 +118,14 @@ class DeviceWriteTests(unittest.TestCase):
         self.device.save_settings()
         self.assertEqual(self.transport.requests[-1], build_save_settings())
 
+    def test_get_timing(self):
+        report = self.device.get_timing()
+        self.assertAlmostEqual(report.h_freq_khz, 67.50)
+        self.assertAlmostEqual(report.v_freq_hz, 60.00)
+        self.assertTrue(report.h_sync_positive)
+        self.assertTrue(report.v_sync_positive)
+        self.assertEqual(self.transport.requests[-1].hex(" "), "51 81 07 b9")
+
     def test_mock_rejects_malformed_request(self):
         with self.assertRaises(OSError):
             self.transport.write(b"\x51\x82\x01\x10\x00")

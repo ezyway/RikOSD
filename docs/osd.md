@@ -12,6 +12,7 @@ coordinates. It is a daemon controlled over a Unix socket
 ./bin/rikosd osd show --title "Input" --text "HDMI-1"
 ./bin/rikosd --mock osd notify volume       # card for a feature's current value
 ./bin/rikosd adjust brightness -5 --osd     # write + pop OSD
+./bin/rikosd osd menu                       # toggle interactive floating menu
 ./bin/rikosd osd ping | hide | reload | quit
 ./bin/rikosd osd serve                      # run daemon in the foreground
 ```
@@ -27,6 +28,21 @@ such as color preset.
 
 `osd reload` re-reads the config in the running daemon and
 repositions/re-renders the OSD. `osd quit` stops the daemon cleanly.
+
+## Interactive OSD menu
+
+`./bin/rikosd osd menu` (`--open` / `--close`, `--no-autostart`) toggles a
+centered, interactive floating control panel on the target monitor with:
+
+- brightness, contrast, sharpness, volume and color preset controls,
+- keyboard navigation (`Up`/`Down` or `j`/`k` to select, `Left`/`Right` or
+  `h`/`l` to adjust, `R` to refresh, `Esc`/`q` to close),
+- large `−`/`+` buttons suitable for mouse or touchscreen input,
+- quick-apply buttons for saved scene profiles (`config.toml` / `profiles.json`).
+
+Passive notification cards (`show`/`notify`/`--osd`) remain non-focus-stealing;
+only the explicit menu window takes focus while open. All DDC/CI work in the
+menu runs on a background thread with 120 ms write coalescing.
 
 ## Configuration
 
@@ -51,5 +67,6 @@ reply:
  "icon": "display-brightness-symbolic", "accent": "#5ac8fa", "timeout_ms": 1600}
 ```
 
-Other commands: `{"cmd": "hide"}`, `{"cmd": "ping"}`, `{"cmd": "reload"}`,
-`{"cmd": "quit"}`.
+Other commands: `{"cmd": "menu", "action": "toggle"}` (also `"open"` / `"close"`,
+optional `"mock"` / `"bus"`), `{"cmd": "hide"}`, `{"cmd": "ping"}`,
+`{"cmd": "reload"}`, `{"cmd": "quit"}`.

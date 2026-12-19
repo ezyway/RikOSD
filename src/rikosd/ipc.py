@@ -182,3 +182,19 @@ def osd_message_for_reading(reading, monitor, *, accent: str | None = None) -> d
         "icon": spec.icon,
         "accent": accent,
     }
+
+
+def toggle_osd_menu(
+    *,
+    action: str = "toggle",
+    mock: bool = False,
+    bus: int | None = None,
+    autostart: bool = True,
+) -> dict[str, Any]:
+    """Ask the OSD daemon to open, close or toggle the interactive OSD menu."""
+    message: dict[str, Any] = {"cmd": "menu", "action": action}
+    if mock:
+        message["mock"] = True
+    if bus is not None:
+        message["bus"] = int(bus)
+    return send_message(message, autostart=autostart)

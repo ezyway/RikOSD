@@ -234,5 +234,71 @@ class SingleInstanceAndSocketOwnershipTests(unittest.TestCase):
         self.assertEqual(self.path.read_text(), "replacement")
 
 
+class MenuHelperTests(unittest.TestCase):
+    def test_step_menu_value_continuous_and_menu(self):
+        from rikosd.features import FEATURES_BY_KEY
+
+        bri = FEATURES_BY_KEY["brightness"]
+        self.assertEqual(osd.step_menu_value(bri, 95, 100, +1, step=5), 100)
+        self.assertEqual(osd.step_menu_value(bri, 98, 100, +1, step=5), 100)
+        self.assertEqual(osd.step_menu_value(bri, 2, 100, -1, step=5), 0)
+        self.assertEqual(osd.step_menu_value(bri, 50, 100, -1, step=5), 45)
+
+        preset = FEATURES_BY_KEY["color_preset"]
+        self.assertEqual(osd.step_menu_value(preset, 0x0B, 0x0B, +1), 0x01)  # wraps
+        self.assertEqual(osd.step_menu_value(preset, 0x01, 0x0B, -1), 0x0B)  # wraps back
+        self.assertEqual(osd.step_menu_value(preset, 0x01, 0x0B, +1), 0x02)
+        self.assertEqual(osd.step_menu_value(preset, 0x99, 0x0B, +1), 0x01)
+
+    def test_menu_css_classes_present(self):
+        css = osd.build_css("#ff9f0a")
+        self.assertIn(".osd-menu-card", css)
+        self.assertIn(".osd-menu-row-selected", css)
+        self.assertIn("button.osd-menu-btn", css)
+        self.assertIn("button.osd-menu-profile", css)
+
+    def test_handle_message_menu_actions(self):
+        events = []
+        daemon = osd.OsdDaemon.__new__(osd.OsdDaemon)
+        daemon._menu_visible = False
+        daemon._visible = False
+        daemon.open_menu = lambda *, mock=False, bus=None: (
+            events.append(("open", mock, bus)),
+            setattr(daemon, "_menu_visible", True),
+        )
+        daemon.close_menu = lambda: (
+            events.append(("close",)),
+            setattr(daemon, "_menu_visible", False),
+        )
+        daemon.hide_now = lambda: events.append(("hide",))
+
+        self.assertEqual(
+            daemon.handle_message({"cmd": "menu", "action": "toggle", "mock": True, "bus": 9}),
+            {"ok": True, "menu_visible": True},
+        )
+        self.assertEqual(
+            daemon.handle_message({"cmd": "menu", "action": "toggle"}),
+            {"ok": True, "menu_visible": False},
+        )
+        self.assertEqual(
+            daemon.handle_message({"cmd": "menu", "action": "open"}),
+            {"ok": True, "menu_visible": True},
+        )
+        self.assertEqual(
+            daemon.handle_message({"cmd": "menu", "action": "close"}),
+            {"ok": True, "menu_visible": False},
+        )
+        bad = daemon.handle_message({"cmd": "menu", "action": "dance"})
+        self.assertFalse(bad["ok"])
+        self.assertEqual(
+            events,
+            [("open", True, 9), ("close",), ("open", False, None), ("close",)],
+        )
+
+        reply = daemon.handle_message({"cmd": "ping"})
+        self.assertIn("menu_visible", reply)
+        self.assertFalse(reply["menu_visible"])
+
+
 if __name__ == "__main__":
     unittest.main()

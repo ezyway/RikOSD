@@ -41,6 +41,7 @@ class GeometryTests(unittest.TestCase):
             "bottom-right": (3304, 904),
             "bottom-left": (1984, 904),
             "top-center": (2644, 64),
+            "top-left": (1984, 64),
             "top-right": (3304, 64),
             "center": (2644, 484),
         }

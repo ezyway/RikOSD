@@ -312,6 +312,9 @@ def compute_osd_position(
     elif pos == "top-center":
         x = monitor.x + (monitor.width - width) // 2
         y = monitor.y + margin
+    elif pos == "top-left":
+        x = monitor.x + margin
+        y = monitor.y + margin
     elif pos == "top-right":
         x = monitor.x + monitor.width - width - margin
         y = monitor.y + margin

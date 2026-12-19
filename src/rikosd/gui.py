@@ -12,12 +12,15 @@ blocks; results are delivered back on the GTK main loop.
 
 from __future__ import annotations
 
+import json
 import os
 import queue
 import sys
 import threading
+import time
 import traceback
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable
 
 import gi
@@ -29,8 +32,16 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import APP_ID, APP_NAME, __version__  # noqa: E402
-from .config import load_config  # noqa: E402
-from .errors import DdcError  # noqa: E402
+from .cli import diff_probe_results  # noqa: E402
+from .config import (  # noqa: E402
+    all_profiles,
+    delete_profile,
+    load_config,
+    profiles_path,
+    save_profile,
+    validate_profile_name,
+)
+from .errors import ConfigError, DdcError  # noqa: E402
 from .features import (  # noqa: E402
     FEATURES_BY_CODE,
     FEATURES_BY_KEY,
@@ -38,10 +49,15 @@ from .features import (  # noqa: E402
     parse_feature_token,
 )
 from .ipc import show_osd  # noqa: E402
-from .monitor import CONTROL_KEYS, Monitor, Reading  # noqa: E402
+from .monitor import CONTROL_KEYS, PROFILE_KEYS, Monitor, ProbeResult, Reading  # noqa: E402
+from .protocol import TimingReport, format_hex  # noqa: E402
 
 SLIDER_CODES = (0x10, 0x12, 0x87, 0x62, 0x16, 0x18, 0x1A, 0x6C, 0x6E, 0x70)
 COMBO_CODES = (0x14, 0xCC)
+AUTO_SYNC_KEYS = ("brightness", "contrast", "sharpness", "volume", "color_preset", "new_control_value")
+AUTO_SYNC_INTERVAL_MS = 2000
+WRITE_BATCH_DELAY_MS = 320
+WRITE_BATCH_RETRY_MS = 40
 
 OSD_SAMPLES = (
     ("Brightness", "95%", 0.95, "display-brightness-symbolic"),
@@ -93,6 +109,58 @@ class Worker:
         return False
 
 
+class WriteBatcher:
+    """Coalesces rapid per-control edits into ordered batches with version guards.
+
+    Prevents stale I2C read-backs from jumping sliders backwards while the user
+    is still clicking or dragging, and collapses repeated edits to the same
+    control into a single monitor write.
+    """
+
+    def __init__(self) -> None:
+        self._pending: dict[int, tuple[int, int]] = {}  # code -> (value, version)
+        self._in_flight: dict[int, int] = {}  # code -> version
+        self._versions: dict[int, int] = {}  # code -> latest version
+
+    def enqueue(self, code: int, value: int) -> int:
+        ver = self._versions.get(code, 0) + 1
+        self._versions[code] = ver
+        self._pending[code] = (value, ver)
+        return ver
+
+    def has_pending(self) -> bool:
+        return bool(self._pending)
+
+    def pending_count(self) -> int:
+        return len(self._pending)
+
+    def in_flight_count(self) -> int:
+        return len(self._in_flight)
+
+    def is_dirty(self, code: int) -> bool:
+        return code in self._pending or code in self._in_flight
+
+    def take_batch(self) -> list[tuple[int, int, int]]:
+        """Atomically pop all pending edits as [(code, value, version), ...]."""
+        batch = [(code, val, ver) for code, (val, ver) in self._pending.items()]
+        self._pending.clear()
+        for code, _val, ver in batch:
+            self._in_flight[code] = ver
+        return batch
+
+    def finish(self, code: int, version: int) -> bool:
+        """Mark (code, version) done. Returns True iff no newer edit superseded it."""
+        if self._in_flight.get(code) == version:
+            del self._in_flight[code]
+        return self._versions.get(code) == version
+
+    def finish_batch(self, batch: list[tuple[int, int, int]]) -> set[int]:
+        return {code for code, _val, ver in batch if self.finish(code, ver)}
+
+    def clear_pending(self) -> None:
+        self._pending.clear()
+
+
 # ---------------------------------------------------------------------------
 # Widgets
 # ---------------------------------------------------------------------------
@@ -108,6 +176,42 @@ def format_control_value(spec: FeatureSpec, value: int, max_value: int) -> str:
     return str(value)
 
 
+def slider_step_for_max(max_value: int) -> int:
+    """Use 10-point steps for 0..100-style sliders, and 1 for small ranges (e.g. 0..4)."""
+    return 10 if max_value >= 20 else 1
+
+
+def format_profile_summary(values: dict[str, Any]) -> str:
+    parts: list[str] = []
+    for key, val in values.items():
+        spec = FEATURES_BY_KEY.get(key)
+        label = spec.name if spec else key
+        if isinstance(val, int) and spec is not None and spec.unit == "%":
+            parts.append(f"{label} {val}%")
+        else:
+            parts.append(f"{label} {val}")
+    return " · ".join(parts)
+
+
+def format_timing_h_overflow_note(h_freq_vcp: int, timing: TimingReport | None) -> str:
+    if timing is None or timing.h_freq_raw <= 0:
+        return ""
+    h_hz = timing.h_freq_raw * 10
+    if h_hz > 65535 and (h_hz % 65536) == h_freq_vcp:
+        return f" (uint16 overflow: {h_hz} Hz mod 65536)"
+    return ""
+
+
+def filter_sweep_rows(
+    rows: list[dict[str, Any]],
+    *,
+    show_unsupported: bool = False,
+) -> list[dict[str, Any]]:
+    if show_unsupported:
+        return list(rows)
+    return [r for r in rows if not r.get("ok") or r.get("supported")]
+
+
 class SliderRow(Gtk.ListBoxRow):
     """A preferences row with title/subtitle, live value and a Gtk.Scale."""
 
@@ -117,16 +221,14 @@ class SliderRow(Gtk.ListBoxRow):
         *,
         icon_name: str,
         on_change: Callable[[int, int], None],
-        debounce_ms: int = 180,
     ) -> None:
         super().__init__()
         self.spec = spec
         self.on_change = on_change
-        self.debounce_ms = debounce_ms
         self._loading = False
         self._available = False
-        self._debounce_id: int | None = None
         self._max = 100
+        self._step = slider_step_for_max(self._max)
         self.set_activatable(False)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -162,31 +264,59 @@ class SliderRow(Gtk.ListBoxRow):
         self.scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
         self.scale.set_hexpand(True)
         self.scale.set_draw_value(False)
-        self.scale.set_increments(1, 5)
+        self.scale.set_increments(self._step, self._step)
         self.scale.set_sensitive(False)
         self.scale.connect("value-changed", self._on_scale_changed)
 
+        self.minus_btn = Gtk.Button.new_from_icon_name("list-remove-symbolic")
+        self.minus_btn.add_css_class("flat")
+        self.minus_btn.set_valign(Gtk.Align.CENTER)
+        self.minus_btn.set_tooltip_text(f"Decrease {spec.name.lower()} by {self._step}")
+        self.minus_btn.set_sensitive(False)
+        self.minus_btn.connect("clicked", lambda *_: self._nudge(-self._step))
+
+        self.plus_btn = Gtk.Button.new_from_icon_name("list-add-symbolic")
+        self.plus_btn.add_css_class("flat")
+        self.plus_btn.set_valign(Gtk.Align.CENTER)
+        self.plus_btn.set_tooltip_text(f"Increase {spec.name.lower()} by {self._step}")
+        self.plus_btn.set_sensitive(False)
+        self.plus_btn.connect("clicked", lambda *_: self._nudge(+self._step))
+
+        scale_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        scale_row.append(self.minus_btn)
+        scale_row.append(self.scale)
+        scale_row.append(self.plus_btn)
+
         box.append(top)
-        box.append(self.scale)
+        box.append(scale_row)
         self.set_child(box)
+
+    def _nudge(self, delta: int) -> None:
+        if not self._available:
+            return
+        cur = int(round(self.scale.get_value()))
+        target = max(0, min(self._max, cur + delta))
+        if target != cur:
+            self.scale.set_value(target)
 
     def _on_scale_changed(self, _scale) -> None:
         if self._loading or not self._available:
             return
         value = int(round(self.scale.get_value()))
         self.value_label.set_text(format_control_value(self.spec, value, self._max))
-        self._queue_commit()
+        self.on_change(self.spec.code, value)
 
-    def _queue_commit(self) -> None:
-        if self._debounce_id is not None:
-            GLib.source_remove(self._debounce_id)
-        self._debounce_id = GLib.timeout_add(self.debounce_ms, self._fire_commit)
-
-    def _fire_commit(self) -> bool:
-        self._debounce_id = None
-        if self._available:
-            self.on_change(self.spec.code, int(round(self.scale.get_value())))
-        return False
+    def set_value_local(self, value: int) -> None:
+        """Update the visual slider position immediately without triggering on_change."""
+        if not self._available:
+            return
+        self._loading = True
+        try:
+            clamped = max(0, min(self._max, int(value)))
+            self.scale.set_value(clamped)
+            self.value_label.set_text(format_control_value(self.spec, clamped, self._max))
+        finally:
+            self._loading = False
 
     def set_reading(self, reading: Reading) -> None:
         self._loading = True
@@ -196,15 +326,24 @@ class SliderRow(Gtk.ListBoxRow):
                 max_value = reading.max_value if reading.max_value > 0 else 100
                 if max_value != self._max:
                     self._max = max_value
+                    self._step = slider_step_for_max(max_value)
                     self.scale.set_range(0, max_value)
+                    self.scale.set_increments(self._step, self._step)
+                    self.minus_btn.set_tooltip_text(f"Decrease {self.spec.name.lower()} by {self._step}")
+                    self.plus_btn.set_tooltip_text(f"Increase {self.spec.name.lower()} by {self._step}")
                 value = max(0, min(reading.value, max_value))
                 self.scale.set_sensitive(True)
-                self.scale.set_value(value)
+                self.minus_btn.set_sensitive(True)
+                self.plus_btn.set_sensitive(True)
+                if int(round(self.scale.get_value())) != value:
+                    self.scale.set_value(value)
                 self.value_label.set_text(format_control_value(self.spec, int(round(self.scale.get_value())), self._max))
                 self.value_label.remove_css_class("dim-label")
             else:
                 self._available = False
                 self.scale.set_sensitive(False)
+                self.minus_btn.set_sensitive(False)
+                self.plus_btn.set_sensitive(False)
                 self.value_label.set_text("--")
                 self.value_label.add_css_class("dim-label")
         finally:
@@ -243,6 +382,22 @@ class RikosdWindow(Adw.ApplicationWindow):
         self._osd_cycle_id: int | None = None
         self._osd_cycle_index = 0
         self._loading_count = 0
+        self._auto_sync_id: int | None = None
+        self._sync_in_flight = False
+        self._latest_timing: TimingReport | None = None
+        self._latest_info: dict[str, Any] | None = None
+        self._sweep_rows: list[dict[str, Any]] = []
+        self._sweep_baseline: list[dict[str, Any]] | None = None
+        self._sweep_baseline_label = ""
+        self._sweep_diffs: list[dict[str, Any]] = []
+        self._sweep_running = False
+        self._sweep_cancel = threading.Event()
+        self._sweep_row_widgets: list[Gtk.Widget] = []
+        self._profile_row_widgets: list[Gtk.Widget] = []
+        self._batcher = WriteBatcher()
+        self._batch_timer_id: int | None = None
+        self._batch_in_flight = False
+        self._batch_meta: dict[int, tuple[bool, bool, bool]] = {}  # code -> (announce, verbose, refresh_after)
 
         self.sliders: dict[int, SliderRow] = {}
         self.combos: dict[int, Adw.ComboRow] = {}
@@ -403,7 +558,39 @@ class RikosdWindow(Adw.ApplicationWindow):
         )
         self.locked_rows[0xD6].add_prefix(Gtk.Image.new_from_icon_name("system-shutdown-symbolic"))
         settings.add(self.locked_rows[0xD6])
+
+        save_row = self._make_action_row(
+            "Save settings to monitor",
+            "Send DDC/CI Save Settings (opcode 0x0C)",
+            prop=False,
+        )
+        save_row.add_prefix(Gtk.Image.new_from_icon_name("document-save-symbolic"))
+        self.save_settings_button = Gtk.Button(label="Save")
+        self.save_settings_button.set_valign(Gtk.Align.CENTER)
+        self.save_settings_button.connect("clicked", lambda *_: self._save_to_monitor())
+        save_row.add_suffix(self.save_settings_button)
+        settings.add(save_row)
+
+        self.auto_sync_row = Adw.SwitchRow(
+            title="Auto-sync hardware changes",
+            subtitle="Poll physical button changes and VCP 0x02 every 2 s",
+        )
+        self.auto_sync_row.connect("notify::active", self._on_auto_sync_toggled)
+        settings.add(self.auto_sync_row)
         page.add(settings)
+
+        self.profiles_group = Adw.PreferencesGroup()
+        self.profiles_group.set_title("Scene profiles")
+        self.profiles_group.set_description(
+            "Apply saved presets from config.toml and profiles.json. Only changed controls are written."
+        )
+        save_profile_btn = Gtk.Button(label="Save current...")
+        save_profile_btn.add_css_class("flat")
+        save_profile_btn.set_valign(Gtk.Align.CENTER)
+        save_profile_btn.connect("clicked", lambda *_: self._on_save_profile_clicked())
+        self.profiles_group.set_header_suffix(save_profile_btn)
+        page.add(self.profiles_group)
+        self._rebuild_profiles_group()
         return page
 
     def _build_color_page(self) -> Gtk.Widget:
@@ -419,7 +606,11 @@ class RikosdWindow(Adw.ApplicationWindow):
         self.color_temp_row.add_prefix(Gtk.Image.new_from_icon_name("preferences-color-symbolic"))
         preset_group.add(self.color_temp_row)
 
-        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        buttons = Gtk.FlowBox()
+        buttons.set_selection_mode(Gtk.SelectionMode.NONE)
+        buttons.set_row_spacing(6)
+        buttons.set_column_spacing(6)
+        buttons.set_max_children_per_line(8)
         buttons.set_margin_top(10)
         buttons.set_margin_bottom(10)
         buttons.set_margin_start(12)
@@ -429,7 +620,7 @@ class RikosdWindow(Adw.ApplicationWindow):
         neutral.add_css_class("pill")
         neutral.connect("clicked", lambda *_: self._reset_neutral_rgb())
         buttons.append(neutral)
-        for label, value in (("sRGB", 0x01), ("6500 K", 0x05), ("User 1", 0x0B)):
+        for value, label in FEATURES_BY_CODE[0x14].values:
             btn = Gtk.Button(label=label)
             btn.set_tooltip_text(f"Select color preset {label}")
             btn.add_css_class("pill")
@@ -490,6 +681,17 @@ class RikosdWindow(Adw.ApplicationWindow):
             ],
         )
         group(
+            "Live timing report (opcode 0x07)",
+            [
+                ("timing_h_freq", "H frequency"),
+                ("timing_v_freq", "V frequency"),
+                ("timing_sync", "Sync polarity"),
+                ("timing_status", "Status"),
+                ("timing_raw", "Raw frame"),
+            ],
+            "Real-time timing queried via DDC/CI opcode 0x07 (reply 0x4E).",
+        )
+        group(
             "Controller and firmware",
             [
                 ("controller", "Controller"),
@@ -500,11 +702,12 @@ class RikosdWindow(Adw.ApplicationWindow):
                 ("h_freq", "Horizontal frequency"),
                 ("v_freq", "Vertical frequency"),
                 ("color_temp", "Color temperature"),
+                ("new_control", "New control value"),
                 ("osd_control", "OSD / button control"),
             ],
             "Values reported by the Realtek scaler over DDC/CI (VCP reads).",
         )
-        group(
+        caps_group = group(
             "MCCS capabilities",
             [
                 ("caps_model", "Model / protocol"),
@@ -514,8 +717,13 @@ class RikosdWindow(Adw.ApplicationWindow):
                 ("caps_vcp_list", "VCP list"),
                 ("caps_raw", "Capabilities string"),
             ],
-            "Read from the display; cached locally for 7 days (rikosd caps refreshes).",
+            "Read from the display; cached locally for 7 days.",
         )
+        self.refresh_caps_button = Gtk.Button(label="Refresh live")
+        self.refresh_caps_button.add_css_class("flat")
+        self.refresh_caps_button.set_valign(Gtk.Align.CENTER)
+        self.refresh_caps_button.connect("clicked", lambda *_: self._refresh_capabilities_live())
+        caps_group.set_header_suffix(self.refresh_caps_button)
         group(
             "Working but undeclared",
             [("extra_controls", "Extra controls")],
@@ -620,6 +828,88 @@ class RikosdWindow(Adw.ApplicationWindow):
         write_group.add(write_row)
         page.add(write_group)
 
+        # --- full VCP sweep & snapshot diff ---
+        sweep_group = Adw.PreferencesGroup()
+        sweep_group.set_title("VCP sweep and snapshot diff")
+        sweep_group.set_description(
+            "Scan 0x00..0xFF read-only, save a baseline, then press a monitor button "
+            "and diff to spot what changed. Click any row to populate Raw Read/Write."
+        )
+        ctrl_row = Gtk.ListBoxRow()
+        ctrl_row.set_activatable(False)
+        ctrl_box = Gtk.FlowBox()
+        ctrl_box.set_selection_mode(Gtk.SelectionMode.NONE)
+        ctrl_box.set_row_spacing(6)
+        ctrl_box.set_column_spacing(6)
+        ctrl_box.set_max_children_per_line(6)
+        ctrl_box.set_margin_top(10)
+        ctrl_box.set_margin_bottom(8)
+        ctrl_box.set_margin_start(12)
+        ctrl_box.set_margin_end(12)
+
+        self.sweep_button = Gtk.Button(label="Sweep all (0x00–0xFF)")
+        self.sweep_button.add_css_class("suggested-action")
+        self.sweep_button.connect("clicked", lambda *_: self._on_sweep_clicked())
+        ctrl_box.append(self.sweep_button)
+
+        self.sweep_save_btn = Gtk.Button(label="Save snapshot")
+        self.sweep_save_btn.set_sensitive(False)
+        self.sweep_save_btn.connect("clicked", lambda *_: self._on_pin_baseline())
+        ctrl_box.append(self.sweep_save_btn)
+
+        self.sweep_diff_btn = Gtk.Button(label="Sweep & diff")
+        self.sweep_diff_btn.set_sensitive(False)
+        self.sweep_diff_btn.connect("clicked", lambda *_: self._on_sweep_clicked(diff_mode=True))
+        ctrl_box.append(self.sweep_diff_btn)
+
+        self.sweep_export_btn = Gtk.Button(label="Export JSON...")
+        self.sweep_export_btn.set_sensitive(False)
+        self.sweep_export_btn.connect("clicked", lambda *_: self._on_export_snapshot())
+        ctrl_box.append(self.sweep_export_btn)
+
+        self.sweep_import_btn = Gtk.Button(label="Import JSON...")
+        self.sweep_import_btn.connect("clicked", lambda *_: self._on_import_snapshot())
+        ctrl_box.append(self.sweep_import_btn)
+
+        self.sweep_show_unsupported = Gtk.CheckButton(label="Show unsupported")
+        self.sweep_show_unsupported.connect("toggled", lambda *_: self._render_sweep_list())
+        ctrl_box.append(self.sweep_show_unsupported)
+
+        ctrl_row.set_child(ctrl_box)
+        sweep_group.add(ctrl_row)
+
+        prog_row = Gtk.ListBoxRow()
+        prog_row.set_activatable(False)
+        prog_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        prog_box.set_margin_top(4)
+        prog_box.set_margin_bottom(10)
+        prog_box.set_margin_start(14)
+        prog_box.set_margin_end(14)
+        self.sweep_progress = Gtk.ProgressBar()
+        self.sweep_progress.set_visible(False)
+        self.sweep_status = Gtk.Label(label="No sweep run yet.", xalign=0.0)
+        self.sweep_status.add_css_class("caption")
+        self.sweep_status.add_css_class("dim-label")
+        self.sweep_status.set_wrap(True)
+        prog_box.append(self.sweep_progress)
+        prog_box.append(self.sweep_status)
+        prog_row.set_child(prog_box)
+        sweep_group.add(prog_row)
+
+        self.sweep_list = Gtk.ListBox()
+        self.sweep_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.sweep_list.add_css_class("boxed-list")
+        self.sweep_list.connect("row-activated", self._on_sweep_row_activated)
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_min_content_height(260)
+        scroller.set_max_content_height(420)
+        scroller.set_child(self.sweep_list)
+        list_holder = Gtk.ListBoxRow()
+        list_holder.set_activatable(False)
+        list_holder.set_child(scroller)
+        sweep_group.add(list_holder)
+        page.add(sweep_group)
+
         # --- OSD preview ---
         osd_group = Adw.PreferencesGroup()
         osd_group.set_title("Custom OSD preview")
@@ -708,7 +998,12 @@ class RikosdWindow(Adw.ApplicationWindow):
             caps = self.monitor.capabilities()
             readings = self.monitor.status(CONTROL_KEYS)
             info = self.monitor.info()
-            return opened, caps, readings, info
+            new_ctrl = self.monitor.read(0x02)
+            try:
+                timing = self.monitor.timing_report()
+            except DdcError:
+                timing = None
+            return opened, caps, readings, info, timing, new_ctrl
 
         self.worker.submit(task, self._on_loaded)
 
@@ -724,12 +1019,16 @@ class RikosdWindow(Adw.ApplicationWindow):
                 msg = str(error)
             self._toast(msg, timeout=5)
             return
-        opened, _caps, readings, info = result
+        opened, _caps, readings, info, timing, new_ctrl = result
         self.banner.set_revealed(False)
         self.inc = info.get("color_temp_increment", 100)
+        self._latest_timing = timing
+        self._latest_info = info
+        info["timing"] = timing
+        info["new_control"] = new_ctrl
         self._update_info_page(info)
         for reading in readings:
-            self._store_reading(reading)
+            self._store_reading(reading, respect_dirty=True)
         self._set_status_for_info(info)
         if opened:
             self._toast(f"Connected: {info['connection']}", timeout=2)
@@ -746,9 +1045,11 @@ class RikosdWindow(Adw.ApplicationWindow):
         self._set_status("  |  ".join(parts))
 
     # -- reading cache / widget updates -------------------------------------
-    def _store_reading(self, reading: Reading) -> None:
+    def _store_reading(self, reading: Reading, *, respect_dirty: bool = False) -> None:
         self.readings[reading.code] = reading
         code = reading.code
+        if respect_dirty and self._batcher.is_dirty(code):
+            return
         if code in self.sliders:
             self.sliders[code].set_reading(reading)
         elif code in self.combos:
@@ -840,18 +1141,25 @@ class RikosdWindow(Adw.ApplicationWindow):
             ):
                 rows[key].set_subtitle("not available")
 
+        timing: TimingReport | None = info.get("timing")
+        if timing is not None:
+            flags = []
+            if timing.out_of_range:
+                flags.append("out-of-range")
+            if timing.unstable:
+                flags.append("unstable")
+            rows["timing_h_freq"].set_subtitle(f"{timing.h_freq_khz:.2f} kHz  (raw {timing.h_freq_raw})")
+            rows["timing_v_freq"].set_subtitle(f"{timing.v_freq_hz:.2f} Hz  (raw {timing.v_freq_raw})")
+            rows["timing_sync"].set_subtitle(
+                f"H{'+' if timing.h_sync_positive else '-'} V{'+' if timing.v_sync_positive else '-'}  (status 0x{timing.status:02X})"
+            )
+            rows["timing_status"].set_subtitle(", ".join(flags) if flags else "ok")
+            rows["timing_raw"].set_subtitle(format_hex(timing.raw))
+        else:
+            for key in ("timing_h_freq", "timing_v_freq", "timing_sync", "timing_status", "timing_raw"):
+                rows[key].set_subtitle("unavailable")
+
         facts: dict[str, Reading] = info.get("facts", {})
-        labels = {
-            "controller": "Controller",
-            "firmware": "Firmware level",
-            "vcp_version": "VCP version",
-            "panel_type": "Panel type",
-            "subpixel_layout": "Sub-pixel layout",
-            "h_freq": "Horizontal frequency",
-            "v_freq": "Vertical frequency",
-            "color_temp": "Color temperature",
-            "osd_control": "OSD / button control",
-        }
         info_keys = {
             "controller": "controller",
             "firmware": "firmware",
@@ -875,7 +1183,15 @@ class RikosdWindow(Adw.ApplicationWindow):
                 text = "unsupported"
             if row_key == "color_temp" and reading is not None and reading.ok:
                 text = f"{text} (step {self.inc} K)"
+            if row_key == "h_freq" and reading is not None and reading.ok:
+                text += format_timing_h_overflow_note(reading.value, timing)
             rows[row_key].set_subtitle(f"{text}   [VCP 0x{reading.code:02X}]" if reading else text)
+
+        new_ctrl: Reading | None = info.get("new_control")
+        if new_ctrl is not None and new_ctrl.ok:
+            rows["new_control"].set_subtitle(f"{new_ctrl.text(color_temp_increment=self.inc)}   [VCP 0x02]")
+        else:
+            rows["new_control"].set_subtitle("unavailable   [VCP 0x02]")
 
         caps = info.get("capabilities")
         if caps is not None and caps.raw:
@@ -892,7 +1208,23 @@ class RikosdWindow(Adw.ApplicationWindow):
             for key in ("caps_model", "caps_mccs", "caps_cmds", "caps_vcp_count", "caps_vcp_list", "caps_raw"):
                 rows[key].set_subtitle("not available")
 
-    # -- writes ------------------------------------------------------------
+    # -- writes (coalesced & batched) --------------------------------------
+    def _schedule_batch_flush(self, delay_ms: int = WRITE_BATCH_DELAY_MS) -> None:
+        if self._batch_timer_id is not None:
+            GLib.source_remove(self._batch_timer_id)
+        self._batch_timer_id = GLib.timeout_add(delay_ms, self._flush_write_batch)
+
+    def _update_pending_status(self) -> None:
+        pending = self._batcher.pending_count()
+        if self._batch_in_flight:
+            extra = f" ({pending} more queued)" if pending else ""
+            self._set_status(f"Applying changes to monitor...{extra}")
+        elif pending:
+            noun = "change" if pending == 1 else "changes"
+            self._set_status(f"Queued {pending} {noun} (batching)...")
+        elif self._latest_info is not None:
+            self._set_status_for_info(self._latest_info)
+
     def _queue_set(
         self,
         code: int,
@@ -911,12 +1243,109 @@ class RikosdWindow(Adw.ApplicationWindow):
                 if cached is not None:
                     self.sliders[code].set_reading(cached)
             return
+        if force:
+            self._send_immediate_set(code, value, force=True, announce=announce, verbose=verbose, refresh_after=refresh_after)
+            return
+        if code in self.combos:
+            values = self.combo_values.get(code, [])
+            if value in values:
+                row = self.combos[code]
+                self._combo_guard.add(code)
+                try:
+                    row.set_selected(values.index(value))
+                finally:
+                    self._combo_guard.discard(code)
+        self._batcher.enqueue(code, value)
+        prev_ann, prev_verb, prev_ref = self._batch_meta.get(code, (False, False, False))
+        self._batch_meta[code] = (prev_ann or announce, prev_verb or verbose, prev_ref or refresh_after)
+        self._update_pending_status()
+        # Always reset the trailing debounce window so rapid clicks batch into
+        # one clean flush instead of stacking dozens of slow I2C writes.
+        self._schedule_batch_flush(WRITE_BATCH_DELAY_MS)
+
+    def _flush_write_batch(self) -> bool:
+        self._batch_timer_id = None
+        if self._batch_in_flight or not self._batcher.has_pending():
+            return False
+        monitor = self.monitor
+        if monitor is None:
+            self._batcher.clear_pending()
+            self._batch_meta.clear()
+            return False
+        batch = self._batcher.take_batch()
+        meta = {code: self._batch_meta.pop(code, (False, False, False)) for code, _v, _ver in batch}
+        self._batch_in_flight = True
+        self.spinner.set_visible(True)
+        self.spinner.start()
+        self._update_pending_status()
+
+        plan = {code: val for code, val, _ver in batch}
+
+        def task():
+            # Single I2C lock hold; skips any control already at target value.
+            return monitor.apply_profile(plan)
+
+        def done(results: list[tuple[Reading, bool]] | None, error: Exception | None) -> None:
+            self._batch_in_flight = False
+            current_codes = self._batcher.finish_batch(batch)
+            if self._loading_count == 0 and not self._batcher.has_pending():
+                self.spinner.stop()
+                self.spinner.set_visible(False)
+
+            if error is not None:
+                self._toast(f"Write batch failed: {error}", timeout=5)
+                stale_codes = [code for code in current_codes]
+                if stale_codes:
+                    self._refresh_codes(stale_codes)
+            else:
+                refresh_extra: list[int] = []
+                toasts: list[str] = []
+                for reading, _changed in results or []:
+                    self.readings[reading.code] = reading
+                    if reading.code not in current_codes:
+                        # A newer click/drag already superseded this value; do
+                        # not snap the slider backwards.
+                        continue
+                    self._store_reading(reading, respect_dirty=True)
+                    announce, verbose, refresh_after = meta.get(reading.code, (False, False, False))
+                    if announce or verbose:
+                        spec = FEATURES_BY_CODE.get(reading.code)
+                        name = spec.name if spec else f"VCP 0x{reading.code:02X}"
+                        toasts.append(f"{name}: {reading.text(color_temp_increment=self.inc)}")
+                    if refresh_after or reading.code == 0x14:
+                        refresh_extra.extend([0x0C, 0x16, 0x18, 0x1A, 0x6C, 0x6E, 0x70])
+                    if reading.code == 0xCC:
+                        refresh_extra.append(0xCC)
+                if toasts:
+                    self._toast("  ·  ".join(toasts), timeout=2)
+                if refresh_extra:
+                    self._refresh_codes(list(dict.fromkeys(refresh_extra)))
+
+            self._update_pending_status()
+            if self._batcher.has_pending() and self._batch_timer_id is None:
+                self._schedule_batch_flush(WRITE_BATCH_RETRY_MS)
+
+        self.worker.submit(task, done)
+        return False
+
+    def _send_immediate_set(
+        self,
+        code: int,
+        value: int,
+        *,
+        force: bool = False,
+        announce: bool = False,
+        verbose: bool = False,
+        refresh_after: bool = False,
+    ) -> None:
+        monitor = self.monitor
+        if monitor is None:
+            return
         spec = FEATURES_BY_CODE.get(code)
         name = spec.name if spec else f"VCP 0x{code:02X}"
 
         def task():
-            reading = monitor.set(code, value, force=force)
-            return reading
+            return monitor.set(code, value, force=force)
 
         def done(reading: Reading | None, error: Exception | None) -> None:
             if error is not None:
@@ -924,20 +1353,16 @@ class RikosdWindow(Adw.ApplicationWindow):
                 self._refresh_codes([code])
                 return
             assert reading is not None
-            self._store_reading(reading)
-            text = reading.text(color_temp_increment=self.inc)
+            self._store_reading(reading, respect_dirty=True)
             if announce or verbose:
-                self._toast(f"{name}: {text}", timeout=2)
-            if refresh_after or code == 0x14:
+                self._toast(f"{name}: {reading.text(color_temp_increment=self.inc)}", timeout=2)
+            if refresh_after:
                 self._refresh_codes([0x0C, 0x16, 0x18, 0x1A, 0x6C, 0x6E, 0x70])
-            if code == 0xCC:
-                self._refresh_codes([0xCC])
 
         self.worker.submit(task, done)
 
     def _reset_neutral_rgb(self) -> None:
-        monitor = self.monitor
-        if monitor is None:
+        if self.monitor is None:
             self._toast("Monitor is not connected yet")
             return
         plan = (
@@ -948,22 +1373,14 @@ class RikosdWindow(Adw.ApplicationWindow):
             (0x6E, 80),
             (0x70, 80),
         )
-
-        def task():
-            results = []
-            for code, value in plan:
-                results.append(monitor.set(code, value))
-            return results
-
-        def done(results: list[Reading] | None, error: Exception | None) -> None:
-            if error is not None:
-                self._toast(f"Neutral RGB failed: {error}", timeout=5)
-            else:
-                for reading in results or []:
-                    self._store_reading(reading)
-                self._toast("RGB gain set to 50 and black level to 80", timeout=2)
-
-        self.worker.submit(task, done)
+        for code, value in plan:
+            if code in self.sliders:
+                self.sliders[code].set_value_local(value)
+            self._batcher.enqueue(code, value)
+            self._batch_meta[code] = (False, False, False)
+        self._update_pending_status()
+        self._schedule_batch_flush(WRITE_BATCH_DELAY_MS)
+        self._toast("Queued neutral RGB (50 / 80)", timeout=2)
 
     def _refresh_codes(self, codes: list[int]) -> None:
         monitor = self.monitor
@@ -979,11 +1396,240 @@ class RikosdWindow(Adw.ApplicationWindow):
             self.inc = monitor.color_temp_increment
             for reading in readings:
                 if reading.code in self.sliders or reading.code in self.combos or reading.code in (0x0C, 0x60, 0xD6):
-                    self._store_reading(reading)
+                    self._store_reading(reading, respect_dirty=True)
                 elif 0x6C <= reading.code <= 0x70 or reading.code in (0x16, 0x18, 0x1A):
-                    self._store_reading(reading)
+                    self._store_reading(reading, respect_dirty=True)
 
         self.worker.submit(task, done)
+
+    def _refresh_capabilities_live(self) -> None:
+        monitor = self._require_monitor()
+        if monitor is None:
+            return
+        self.refresh_caps_button.set_sensitive(False)
+        self._set_loading(True, "Refreshing capabilities live...")
+
+        def task():
+            return monitor.capabilities(refresh=True)
+
+        def done(caps, error) -> None:
+            self._set_loading(False)
+            self.refresh_caps_button.set_sensitive(True)
+            if error is not None:
+                self._toast(f"Capabilities refresh failed: {error}", timeout=5)
+                return
+            info = dict(self._latest_info or {})
+            info["capabilities"] = caps
+            self._latest_info = info
+            self._update_info_page(info)
+            self._toast(f"Refreshed {len(caps.vcp)} declared VCP code(s)", timeout=2)
+
+        self.worker.submit(task, done)
+
+    # -- scene profiles, save & auto-sync ----------------------------------
+    def _rebuild_profiles_group(self) -> None:
+        for widget in self._profile_row_widgets:
+            self.profiles_group.remove(widget)
+        self._profile_row_widgets.clear()
+        profiles = all_profiles(self.config, cfg_file=self.config_path)
+        if not profiles:
+            empty = Adw.ActionRow(
+                title="No profiles yet",
+                subtitle="Click Save current... to capture your display, audio and color settings.",
+            )
+            empty.add_css_class("dim-label")
+            self.profiles_group.add(empty)
+            self._profile_row_widgets.append(empty)
+            return
+        for name, (source, values) in profiles.items():
+            summary = format_profile_summary(values)
+            row = Adw.ActionRow(
+                title=GLib.markup_escape_text(name),
+                subtitle=GLib.markup_escape_text(f"{summary}  ({source})"),
+            )
+            apply_btn = Gtk.Button(label="Apply")
+            apply_btn.set_valign(Gtk.Align.CENTER)
+            apply_btn.connect("clicked", lambda _b, n=name: self._apply_profile(n))
+            row.add_suffix(apply_btn)
+            if source == "profiles.json":
+                del_btn = Gtk.Button.new_from_icon_name("user-trash-symbolic")
+                del_btn.add_css_class("flat")
+                del_btn.set_valign(Gtk.Align.CENTER)
+                del_btn.set_tooltip_text(f"Delete profile {name}")
+                del_btn.connect("clicked", lambda _b, n=name: self._delete_profile(n))
+                row.add_suffix(del_btn)
+            self.profiles_group.add(row)
+            self._profile_row_widgets.append(row)
+
+    def _on_save_profile_clicked(self) -> None:
+        if self._require_monitor() is None:
+            return
+        dialog = Adw.AlertDialog(
+            heading="Save scene profile",
+            body="Captures current safe display, audio and color settings to profiles.json.",
+        )
+        entry = Gtk.Entry()
+        entry.set_placeholder_text("Profile name, e.g. night, coding, movie")
+        entry.set_activates_default(True)
+        dialog.set_extra_child(entry)
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("save", "Save")
+        dialog.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("save")
+        dialog.set_close_response("cancel")
+
+        def on_choose(dlg, result) -> None:
+            try:
+                response = dlg.choose_finish(result)
+            except GLib.Error:
+                return
+            if response != "save":
+                return
+            try:
+                name = validate_profile_name(entry.get_text())
+            except ConfigError as exc:
+                self._toast(str(exc), timeout=4)
+                return
+            self._capture_and_save_profile(name)
+
+        dialog.choose(self, None, on_choose)
+
+    def _capture_and_save_profile(self, name: str) -> None:
+        monitor = self._require_monitor()
+        if monitor is None:
+            return
+        self._set_loading(True, f"Saving profile {name}...")
+
+        def task():
+            captured = monitor.capture_profile(PROFILE_KEYS)
+            if not captured:
+                raise DdcError("no supported controls could be read")
+            dest = save_profile(name, captured, profiles_path(self.config_path))
+            return captured, dest
+
+        def done(result, error) -> None:
+            self._set_loading(False)
+            if error is not None:
+                self._toast(f"Save profile failed: {error}", timeout=5)
+                return
+            captured, _dest = result
+            self._rebuild_profiles_group()
+            self._toast(f"Saved profile {name!r} ({len(captured)} controls)", timeout=2)
+
+        self.worker.submit(task, done)
+
+    def _apply_profile(self, name: str) -> None:
+        monitor = self._require_monitor()
+        if monitor is None:
+            return
+        profiles = all_profiles(self.config, cfg_file=self.config_path)
+        entry = profiles.get(name)
+        if entry is None:
+            self._toast(f"Unknown profile {name!r}", timeout=3)
+            return
+        _source, values = entry
+        self._set_loading(True, f"Applying profile {name}...")
+
+        def task():
+            return monitor.apply_profile(values)
+
+        def done(results, error) -> None:
+            self._set_loading(False)
+            if error is not None:
+                self._toast(f"Profile {name}: {error}", timeout=5)
+                return
+            changed = 0
+            for reading, was_changed in results or []:
+                self._store_reading(reading)
+                if was_changed:
+                    changed += 1
+            self._toast(f"Applied profile {name!r} ({changed} changed)", timeout=2)
+
+        self.worker.submit(task, done)
+
+    def _delete_profile(self, name: str) -> None:
+        try:
+            removed = delete_profile(name, profiles_path(self.config_path))
+        except ConfigError as exc:
+            self._toast(str(exc), timeout=4)
+            return
+        self._rebuild_profiles_group()
+        if removed:
+            self._toast(f"Deleted profile {name!r}", timeout=2)
+
+    def _save_to_monitor(self) -> None:
+        monitor = self._require_monitor()
+        if monitor is None:
+            return
+        self.save_settings_button.set_sensitive(False)
+        self._set_loading(True, "Saving settings to monitor...")
+
+        def task():
+            monitor.save_settings()
+
+        def done(_res, error) -> None:
+            self._set_loading(False)
+            self.save_settings_button.set_sensitive(True)
+            if error is not None:
+                self._toast(f"Save settings failed: {error}", timeout=5)
+                return
+            self._toast("Sent Save Settings (opcode 0x0C)", timeout=2)
+
+        self.worker.submit(task, done)
+
+    def _on_auto_sync_toggled(self, row: Adw.SwitchRow, _param) -> None:
+        if row.get_active():
+            if self._auto_sync_id is None:
+                self._auto_sync_id = GLib.timeout_add(AUTO_SYNC_INTERVAL_MS, self._auto_sync_tick)
+            self._set_status("Auto-sync enabled (polling every 2 s)")
+        elif self._auto_sync_id is not None:
+            GLib.source_remove(self._auto_sync_id)
+            self._auto_sync_id = None
+            if self._latest_info is not None:
+                self._set_status_for_info(self._latest_info)
+
+    def _auto_sync_tick(self) -> bool:
+        if not self.auto_sync_row.get_active():
+            self._auto_sync_id = None
+            return False
+        if (
+            self.monitor is None
+            or self._loading_count > 0
+            or self._sweep_running
+            or self._sync_in_flight
+            or self._batch_in_flight
+            or self._batcher.has_pending()
+        ):
+            return True
+        self._sync_in_flight = True
+        monitor = self.monitor
+
+        def task():
+            return monitor.read_many(AUTO_SYNC_KEYS)
+
+        def done(readings, error) -> None:
+            self._sync_in_flight = False
+            if error is not None or not readings:
+                return
+            changed_names: list[str] = []
+            for reading in readings:
+                if reading.code == 0x02:
+                    if reading.ok and "new_control" in self.info_rows:
+                        self.info_rows["new_control"].set_subtitle(
+                            f"{reading.text(color_temp_increment=self.inc)}   [VCP 0x02]"
+                        )
+                    continue
+                if self._batcher.is_dirty(reading.code):
+                    continue
+                prev = self.readings.get(reading.code)
+                if reading.ok and (prev is None or prev.value != reading.value or prev.max_value != reading.max_value):
+                    self._store_reading(reading, respect_dirty=True)
+                    changed_names.append(f"{reading.name}={reading.text(color_temp_increment=self.inc)}")
+            if changed_names:
+                self._toast("Synced: " + ", ".join(changed_names), timeout=2)
+
+        self.worker.submit(task, done)
+        return True
 
     # -- explore page ------------------------------------------------------
     @staticmethod
@@ -1149,6 +1795,215 @@ class RikosdWindow(Adw.ApplicationWindow):
         if code in self.sliders or code in self.combos or code in (0x0C, 0x60, 0xD6):
             self._refresh_codes([code])
 
+    # -- VCP sweep & snapshot diff -----------------------------------------
+    def _set_sweep_controls_running(self, running: bool) -> None:
+        self._sweep_running = running
+        self.sweep_button.set_label("Cancel" if running else "Sweep all (0x00–0xFF)")
+        self.sweep_diff_btn.set_sensitive((not running) and self._sweep_baseline is not None)
+        self.sweep_save_btn.set_sensitive((not running) and bool(self._sweep_rows))
+        self.sweep_export_btn.set_sensitive((not running) and bool(self._sweep_rows))
+        self.sweep_import_btn.set_sensitive(not running)
+        self.sweep_progress.set_visible(running)
+        if running:
+            self.sweep_progress.set_fraction(0.0)
+
+    def _on_sweep_clicked(self, *, diff_mode: bool = False) -> None:
+        if self._sweep_running:
+            self._sweep_cancel.set()
+            self.sweep_status.set_text("Cancelling sweep...")
+            return
+        monitor = self._require_monitor()
+        if monitor is None:
+            return
+        if diff_mode and self._sweep_baseline is None:
+            self._toast("Save or import a baseline snapshot first")
+            return
+        self._sweep_cancel.clear()
+        self._set_sweep_controls_running(True)
+        label = "Sweeping & diffing" if diff_mode else "Sweeping"
+        self.sweep_status.set_text(f"{label} 0x00..0xFF...")
+
+        def task():
+            rows: list[dict[str, Any]] = []
+            for code in range(0x100):
+                if self._sweep_cancel.is_set():
+                    return rows, True
+                res: ProbeResult = monitor.probe(code, attempts=1)
+                rows.append(res.to_dict())
+                if code % 8 == 7 or code == 0xFF:
+                    frac = (code + 1) / 256.0
+                    GLib.idle_add(self._update_sweep_progress, frac, code + 1)
+            return rows, False
+
+        def done(payload, error) -> None:
+            if error is not None:
+                self._set_sweep_controls_running(False)
+                self.sweep_status.set_text(f"Sweep failed: {error}")
+                self._toast(f"Sweep failed: {error}", timeout=5)
+                return
+            rows, cancelled = payload
+            self._sweep_rows = rows
+            if diff_mode and self._sweep_baseline is not None and not cancelled:
+                self._sweep_diffs = diff_probe_results(self._sweep_baseline, rows)
+                self._render_sweep_list(diff_only=True)
+                self.sweep_status.set_text(
+                    f"Diff vs {self._sweep_baseline_label or 'baseline'}: {len(self._sweep_diffs)} change(s)"
+                )
+            else:
+                self._sweep_diffs = []
+                self._render_sweep_list(diff_only=False)
+                supported = sum(1 for r in rows if r["ok"] and r["supported"])
+                unsupported = sum(1 for r in rows if r["ok"] and not r["supported"])
+                errors = sum(1 for r in rows if not r["ok"])
+                prefix = f"Cancelled at {len(rows)}/256 — " if cancelled else ""
+                self.sweep_status.set_text(
+                    f"{prefix}{supported} supported, {unsupported} unsupported, {errors} error(s)"
+                )
+            self._set_sweep_controls_running(False)
+
+        self.worker.submit(task, done)
+
+    def _update_sweep_progress(self, fraction: float, count: int) -> bool:
+        if self._sweep_running:
+            self.sweep_progress.set_fraction(fraction)
+            self.sweep_status.set_text(f"Probed {count} / 256 VCP codes...")
+        return False
+
+    def _on_pin_baseline(self) -> None:
+        if not self._sweep_rows:
+            return
+        self._sweep_baseline = list(self._sweep_rows)
+        self._sweep_baseline_label = time.strftime("%H:%M:%S")
+        self.sweep_diff_btn.set_sensitive(True)
+        self._toast(f"Pinned baseline snapshot ({self._sweep_baseline_label})", timeout=2)
+        self.sweep_status.set_text(
+            f"Baseline pinned at {self._sweep_baseline_label}. Press a monitor button, then click Sweep & diff."
+        )
+
+    def _on_export_snapshot(self) -> None:
+        if not self._sweep_rows:
+            return
+        dlg = Gtk.FileDialog(title="Export VCP sweep snapshot")
+        dlg.set_initial_name(f"rikosd-sweep-{time.strftime('%Y%m%d-%H%M%S')}.json")
+
+        def on_done(dialog, result) -> None:
+            try:
+                gfile = dialog.save_finish(result)
+            except GLib.Error:
+                return
+            path_str = gfile.get_path()
+            if not path_str:
+                return
+            payload = {
+                "saved_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                "connection": self.monitor.connection_label() if self.monitor else "unknown",
+                "results": self._sweep_rows,
+            }
+            try:
+                Path(path_str).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+                self._toast(f"Exported {Path(path_str).name}", timeout=2)
+            except OSError as exc:
+                self._toast(f"Export failed: {exc}", timeout=5)
+
+        dlg.save(self, None, on_done)
+
+    def _on_import_snapshot(self) -> None:
+        dlg = Gtk.FileDialog(title="Import VCP baseline snapshot")
+
+        def on_done(dialog, result) -> None:
+            try:
+                gfile = dialog.open_finish(result)
+            except GLib.Error:
+                return
+            path_str = gfile.get_path()
+            if not path_str:
+                return
+            try:
+                raw = json.loads(Path(path_str).read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                self._toast(f"Import failed: {exc}", timeout=5)
+                return
+            rows = raw if isinstance(raw, list) else raw.get("results") if isinstance(raw, dict) else None
+            if not isinstance(rows, list):
+                self._toast("Invalid snapshot JSON format", timeout=4)
+                return
+            self._sweep_baseline = [r for r in rows if isinstance(r, dict) and r.get("code")]
+            self._sweep_baseline_label = Path(path_str).name
+            self.sweep_diff_btn.set_sensitive(bool(self._sweep_baseline))
+            self.sweep_status.set_text(
+                f"Loaded baseline {self._sweep_baseline_label} ({len(self._sweep_baseline)} codes)."
+            )
+            self._toast(f"Loaded baseline {self._sweep_baseline_label}", timeout=2)
+
+        dlg.open(self, None, on_done)
+
+    def _render_sweep_list(self, *, diff_only: bool | None = None) -> None:
+        for w in self._sweep_row_widgets:
+            self.sweep_list.remove(w)
+        self._sweep_row_widgets.clear()
+        if diff_only is None:
+            diff_only = bool(self._sweep_diffs)
+        if diff_only:
+            if not self._sweep_diffs:
+                row = Adw.ActionRow(title="No differences found", subtitle="All probed VCP codes matched the baseline.")
+                self.sweep_list.append(row)
+                self._sweep_row_widgets.append(row)
+                return
+            for diff in self._sweep_diffs:
+                old = diff["old"]
+                new = diff["new"]
+                if diff["change"] == "added":
+                    sub = f"added -> {new['state']} ({new['value']} / {new['max']})"
+                elif diff["change"] == "removed":
+                    sub = f"removed ({old['state']} {old['value']} / {old['max']})"
+                elif old["state"] != new["state"]:
+                    sub = f"{old['state']} -> {new['state']} ({new['value']} / {new['max']})"
+                else:
+                    sub = f"{old['value']} / {old['max']} -> {new['value']} / {new['max']}"
+                row = Adw.ActionRow(
+                    title=GLib.markup_escape_text(f"{diff['code']}  {diff['name']}"),
+                    subtitle=GLib.markup_escape_text(sub),
+                )
+                row.set_activatable(True)
+                row._rikosd_code = diff["code"]  # type: ignore[attr-defined]
+                self.sweep_list.append(row)
+                self._sweep_row_widgets.append(row)
+            return
+        rows = filter_sweep_rows(
+            self._sweep_rows,
+            show_unsupported=self.sweep_show_unsupported.get_active(),
+        )
+        for item in rows:
+            flags = []
+            if not item.get("ok"):
+                flags.append("error")
+                sub = item.get("error") or "no valid response"
+            elif item.get("supported"):
+                if not item.get("declared"):
+                    flags.append("undeclared")
+                sub = f"value {item['value']} / {item['max']}"
+                if item.get("raw"):
+                    sub += f"  ·  {item['raw']}"
+            else:
+                flags.append("unsupported")
+                sub = item.get("raw") or "unsupported"
+            badge = f"  [{', '.join(flags)}]" if flags else ""
+            row = Adw.ActionRow(
+                title=GLib.markup_escape_text(f"{item['code']}  {item['name']}{badge}"),
+                subtitle=GLib.markup_escape_text(sub),
+            )
+            row.set_activatable(True)
+            row._rikosd_code = item["code"]  # type: ignore[attr-defined]
+            self.sweep_list.append(row)
+            self._sweep_row_widgets.append(row)
+
+    def _on_sweep_row_activated(self, _listbox, row) -> None:
+        code = getattr(row, "_rikosd_code", None)
+        if code:
+            self.read_code_entry.set_text(code)
+            self.write_code_entry.set_text(code)
+            self._toast(f"Selected {code} in Raw Read/Write", timeout=1)
+
     # -- OSD preview -------------------------------------------------------
     def _osd_preview_current(self) -> None:
         # Pick a sensible feature for the header button based on visible page.
@@ -1233,6 +2088,19 @@ class RikosdWindow(Adw.ApplicationWindow):
 
     # -- shutdown ----------------------------------------------------------
     def _on_close(self, *_args) -> bool:
+        self._sweep_cancel.set()
+        if self._batch_timer_id is not None:
+            try:
+                GLib.source_remove(self._batch_timer_id)
+            except Exception:
+                pass
+            self._batch_timer_id = None
+        if self._auto_sync_id is not None:
+            try:
+                GLib.source_remove(self._auto_sync_id)
+            except Exception:
+                pass
+            self._auto_sync_id = None
         if self._osd_cycle_id is not None:
             try:
                 GLib.source_remove(self._osd_cycle_id)
@@ -1240,9 +2108,17 @@ class RikosdWindow(Adw.ApplicationWindow):
                 pass
             self._osd_cycle_id = None
 
+        pending_close = self._batcher.take_batch()
+        monitor = self.monitor
+
         def task():
-            if self.monitor is not None:
-                self.monitor.close()
+            if monitor is not None:
+                if pending_close:
+                    try:
+                        monitor.apply_profile({c: v for c, v, _ver in pending_close})
+                    except Exception:
+                        pass
+                monitor.close()
 
         self.worker.submit(task)
         return False

@@ -44,6 +44,12 @@ class GuiHelperTests(unittest.TestCase):
         )
         self.assertEqual(fmt(no_unit, 7, 10), "7")
 
+    def test_slider_step_for_max(self):
+        self.assertEqual(gui.slider_step_for_max(100), 10)
+        self.assertEqual(gui.slider_step_for_max(20), 10)
+        self.assertEqual(gui.slider_step_for_max(4), 1)
+        self.assertEqual(gui.slider_step_for_max(10), 1)
+
     def test_code_sets_reference_known_features(self):
         for code in gui.SLIDER_CODES:
             self.assertIn(code, FEATURES_BY_CODE)
@@ -51,6 +57,66 @@ class GuiHelperTests(unittest.TestCase):
             self.assertIn(code, FEATURES_BY_CODE)
         self.assertEqual(len(gui.OSD_SAMPLES), 5)
         self.assertIsNone(gui.OSD_SAMPLES[3][2])  # color preset has no progress bar
+
+    def test_profile_and_timing_helpers(self):
+        from rikosd.protocol import TimingReport
+
+        summary = gui.format_profile_summary(
+            {"brightness": 40, "color_preset": "5000 K", "custom": 12}
+        )
+        self.assertEqual(summary, "Brightness 40% · Color preset 5000 K · custom 12")
+
+        timing = TimingReport(status=0x03, h_freq_raw=6750, v_freq_raw=6000, raw=b"")
+        self.assertIn("67500 Hz mod 65536", gui.format_timing_h_overflow_note(1964, timing))
+        self.assertEqual(gui.format_timing_h_overflow_note(6750, timing), "")
+        self.assertEqual(gui.format_timing_h_overflow_note(1964, None), "")
+
+    def test_filter_sweep_rows(self):
+        rows = [
+            {"code": "0x10", "ok": True, "supported": True},
+            {"code": "0x11", "ok": True, "supported": False},
+            {"code": "0x7E", "ok": False, "supported": False},
+        ]
+        self.assertEqual([r["code"] for r in gui.filter_sweep_rows(rows)], ["0x10", "0x7E"])
+        self.assertEqual(
+            [r["code"] for r in gui.filter_sweep_rows(rows, show_unsupported=True)],
+            ["0x10", "0x11", "0x7E"],
+        )
+
+    def test_write_batcher_coalesces_and_guards_stale_versions(self):
+        b = gui.WriteBatcher()
+        self.assertFalse(b.has_pending())
+        self.assertFalse(b.is_dirty(0x10))
+
+        # Rapid edits to the same control collapse to the latest value.
+        v1 = b.enqueue(0x10, 45)
+        v2 = b.enqueue(0x10, 50)
+        v3 = b.enqueue(0x10, 60)
+        b.enqueue(0x62, 25)
+        self.assertEqual(b.pending_count(), 2)
+        self.assertTrue(b.is_dirty(0x10))
+        self.assertGreater(v3, v2)
+        self.assertGreater(v2, v1)
+
+        batch1 = b.take_batch()
+        self.assertEqual(batch1, [(0x10, 60, v3), (0x62, 25, 1)])
+        self.assertFalse(b.has_pending())
+        self.assertTrue(b.is_dirty(0x10))  # still in flight
+
+        # User clicks again while batch1 is in flight.
+        v4 = b.enqueue(0x10, 75)
+        self.assertTrue(b.has_pending())
+
+        # batch1 finishes: 0x10 is superseded (stale!), 0x62 is current.
+        current = b.finish_batch(batch1)
+        self.assertEqual(current, {0x62})
+        self.assertFalse(b.is_dirty(0x62))
+        self.assertTrue(b.is_dirty(0x10))  # v4 still pending
+
+        batch2 = b.take_batch()
+        self.assertEqual(batch2, [(0x10, 75, v4)])
+        self.assertEqual(b.finish_batch(batch2), {0x10})
+        self.assertFalse(b.is_dirty(0x10))
 
     def test_worker_runs_jobs_in_order(self):
         import gi

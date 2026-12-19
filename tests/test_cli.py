@@ -726,6 +726,176 @@ class OsdCommandTests(CliTestCase):
         self.assertEqual(code, 1)
         self.assertIn("OSD daemon is not running", err)
 
+    def test_osd_menu(self):
+        with mock.patch("rikosd.cli.toggle_osd_menu", return_value={"ok": True, "menu_visible": True}) as tog:
+            code, out, err = self.run_cli("--mock", "--bus", "9", "osd", "menu")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.strip(), "OSD menu open.")
+        tog.assert_called_once_with(action="toggle", mock=True, bus=9, autostart=True)
+
+        with mock.patch("rikosd.cli.toggle_osd_menu", return_value={"ok": True, "menu_visible": False}) as tog:
+            code, out, err = self.run_cli("osd", "menu", "--close", "--no-autostart")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.strip(), "OSD menu closed.")
+        tog.assert_called_once_with(action="close", mock=False, bus=None, autostart=False)
+
+        with mock.patch("rikosd.cli.toggle_osd_menu", return_value={"ok": True, "menu_visible": True}) as tog:
+            code, data, err = self.run_json("osd", "menu", "--open", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data, {"ok": True, "menu_visible": True})
+        tog.assert_called_once_with(action="open", mock=False, bus=None, autostart=True)
+
+        with mock.patch("rikosd.cli.toggle_osd_menu", return_value={"ok": False, "error": "no display"}):
+            code, out, err = self.run_cli("osd", "menu")
+        self.assertEqual(code, 1)
+        self.assertIn("OSD menu failed: no display", err)
+
+
+class Tier0CommandTests(CliTestCase):
+    def test_timing_text_raw_and_json(self):
+        code, out, err = self.run_cli("--mock", "timing", "--raw")
+        self.assertEqual(code, 0, err)
+        self.assertIn("67.50 kHz", out)
+        self.assertIn("60.00 Hz", out)
+        self.assertIn("H+ V+", out)
+        self.assertIn("raw: 6e 06 4e", out)
+
+        code, data, err = self.run_json("--mock", "timing", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data["h_freq_khz"], 67.5)
+        self.assertEqual(data["v_freq_hz"], 60.0)
+        self.assertEqual(data["h_sync"], "+")
+        self.assertEqual(data["v_sync"], "+")
+
+    def test_probe_all_only_supported_save_and_diff(self):
+        snap = self.config_file.parent / "base.json"
+        code, out, err = self.run_cli(
+            "--mock", "probe", "--all", "--only-supported", "--save", str(snap)
+        )
+        self.assertEqual(code, 0, err)
+        self.assertTrue(snap.exists())
+        self.assertIn("0x10", out)
+        self.assertNotIn("0x74", out)  # unsupported filtered out
+        self.assertIn("saved to", out)
+
+        # No diff against itself.
+        code, out, err = self.run_cli("--mock", "probe", "--all", "--diff", str(snap))
+        self.assertEqual(code, 0, err)
+        self.assertIn("No differences", out)
+
+        # Modify brightness in the saved baseline to simulate a button press.
+        import json as _json
+
+        payload = _json.loads(snap.read_text())
+        for row in payload["results"]:
+            if row["code"] == "0x10":
+                row["value"] = 80
+        snap.write_text(_json.dumps(payload))
+
+        code, out, err = self.run_cli("--mock", "probe", "0x10", "0x12", "--diff", str(snap))
+        self.assertEqual(code, 0, err)
+        self.assertIn("0x10", out)
+        self.assertIn("80 / 100 -> 95 / 100", out)
+        self.assertNotIn("removed", out)
+
+        code, data, err = self.run_json("--mock", "probe", "0x10", "--diff", str(snap), "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([d["code"] for d in data["diffs"]], ["0x10"])
+        self.assertEqual(data["diffs"][0]["change"], "changed")
+
+        # Omitting --all and explicit codes defaults to the baseline's codes.
+        code, data, err = self.run_json("--mock", "probe", "--diff", str(snap), "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(data["results"]), 256)
+        self.assertEqual([d["code"] for d in data["diffs"]], ["0x10"])
+
+        # Invalid option combinations.
+        code, _out, err = self.run_cli("--mock", "probe", "--all", "0x10")
+        self.assertEqual(code, 2)
+        code, _out, err = self.run_cli("--mock", "probe", "--attempts", "0")
+        self.assertEqual(code, 2)
+
+    def test_watch_osd_and_new_control(self):
+        # First poll returns initial snapshot (brightness=95, 0x02=1); second changes brightness to 80 & 0x02=2.
+        from rikosd.features import FEATURES_BY_CODE
+        from rikosd.monitor import Reading
+
+        snap1 = {
+            0x10: Reading(FEATURES_BY_CODE[0x10], 0x10, True, 95, 100),
+            0x02: Reading(FEATURES_BY_CODE[0x02], 0x02, True, 1, 2),
+        }
+        snap2 = {
+            0x10: Reading(FEATURES_BY_CODE[0x10], 0x10, True, 80, 100),
+            0x02: Reading(FEATURES_BY_CODE[0x02], 0x02, True, 2, 2),
+        }
+        with mock.patch("rikosd.cli.time.sleep", return_value=None):
+            with mock.patch("rikosd.monitor.Monitor.snapshot", side_effect=[snap1, snap2]):
+                with mock.patch("rikosd.cli.show_osd", return_value={"ok": True}) as show:
+                    code, out, err = self.run_cli(
+                        "--mock", "watch", "--interval", "0.01", "--count", "1",
+                        "--codes", "brightness", "--osd", "--new-control",
+                    )
+        self.assertEqual(code, 0, err)
+        self.assertIn("95% -> 80%", out)
+        self.assertIn("New control value(s) present", out)
+        self.assertEqual(show.call_count, 2)
+        self.assertEqual(show.call_args_list[0].kwargs["title"], "Brightness")
+        self.assertEqual(show.call_args_list[0].kwargs["value_text"], "80%")
+
+    def test_profile_lifecycle(self):
+        code, out, err = self.run_cli("--mock", "--config", str(self.config_file), "profile", "list")
+        self.assertEqual(code, 0, err)
+        self.assertIn("No profiles defined", out)
+
+        code, out, err = self.run_cli(
+            "--mock", "--config", str(self.config_file),
+            "profile", "save", "desk", "--controls", "brightness", "volume", "color_preset",
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("Saved profile 'desk'", out)
+
+        code, data, err = self.run_json(
+            "--mock", "--config", str(self.config_file), "profile", "list", "--json"
+        )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data[0]["name"], "desk")
+        self.assertEqual(data[0]["source"], "profiles.json")
+        self.assertEqual(data[0]["values"], {"brightness": 95, "volume": 14, "color_preset": "User 1"})
+
+        code, out, err = self.run_cli(
+            "--mock", "--config", str(self.config_file), "profile", "show", "desk"
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("brightness", out)
+        self.assertIn("User 1", out)
+
+        with mock.patch("rikosd.cli.show_osd", return_value={"ok": True}) as show:
+            code, out, err = self.run_cli(
+                "--mock", "--config", str(self.config_file), "profile", "apply", "desk", "--osd"
+            )
+        self.assertEqual(code, 0, err)
+        self.assertIn("Applied profile desk", out)
+        show.assert_called_once()
+        self.assertEqual(show.call_args.kwargs["title"], "Profile")
+
+        # Safety check: config profile with input_source is blocked without --force.
+        self.config_file.write_text('[profiles.risky]\ninput_source = "HDMI-2"\n')
+        code, _out, err = self.run_cli(
+            "--mock", "--config", str(self.config_file), "profile", "apply", "risky"
+        )
+        self.assertEqual(code, 3)
+
+        code, out, err = self.run_cli(
+            "--mock", "--config", str(self.config_file), "profile", "delete", "desk"
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("Deleted profile 'desk'", out)
+
+        code, _out, err = self.run_cli(
+            "--mock", "--config", str(self.config_file), "profile", "delete", "desk"
+        )
+        self.assertEqual(code, 1)
+
 
 class GuiCommandTests(CliTestCase):
     @unittest.skipUnless(HAS_GUI, "GTK4/libadwaita not available")

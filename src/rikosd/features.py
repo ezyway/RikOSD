@@ -184,6 +184,30 @@ FEATURES: tuple[FeatureSpec, ...] = (
         description="DDC/CI event flag polled while watching for events",
     ),
     FeatureSpec(
+        0x04, "restore_factory_defaults", "Restore factory defaults", "info",
+        "readonly", declared=True, writable=False, dangerous=True, hidden=True,
+        danger_note="Momentary reset command; writing 1 restores all factory defaults.",
+        description="Declared momentary factory reset (VCP 0x04)",
+    ),
+    FeatureSpec(
+        0x05, "restore_brightness_contrast", "Restore brightness/contrast", "info",
+        "readonly", declared=True, writable=False, dangerous=True, hidden=True,
+        danger_note="Momentary reset command; writing 1 resets brightness and contrast.",
+        description="Declared momentary brightness/contrast reset (VCP 0x05)",
+    ),
+    FeatureSpec(
+        0x06, "restore_geometry", "Restore geometry defaults", "info",
+        "readonly", declared=True, writable=False, dangerous=True, hidden=True,
+        danger_note="Momentary reset command; writing 1 resets geometry settings.",
+        description="Declared momentary geometry reset (VCP 0x06)",
+    ),
+    FeatureSpec(
+        0x08, "restore_color_defaults", "Restore color defaults", "info",
+        "readonly", declared=True, writable=False, dangerous=True, hidden=True,
+        danger_note="Momentary reset command; writing 1 resets color settings.",
+        description="Declared momentary color reset (VCP 0x08)",
+    ),
+    FeatureSpec(
         0x0B, "color_temp_increment", "Color temperature increment", "info",
         "readonly", declared=True, writable=False, hidden=True,
         description="Step size for VCP 0x0C, in Kelvin",
@@ -309,6 +333,10 @@ def _register_aliases() -> None:
         "controller": 0xC8,
         "mfg_specific": 0xF1,
         "new_control": 0x02,
+        "reset_factory": 0x04,
+        "reset_brightness_contrast": 0x05,
+        "reset_geometry": 0x06,
+        "reset_color": 0x08,
         "colortemp_increment": 0x0B,
         "autosetup": 0x1E,
         "hpos": 0x20,
@@ -450,6 +478,12 @@ def describe_value(
     if spec.kind == "menu" and spec.values:
         return spec.label(value)
 
+    if code == 0x02:  # new control value
+        return {
+            0x01: "No new control values",
+            0x02: "New control value(s) present",
+            0xFF: "No user controls are present",
+        }.get(value, f"0x{value:02X}")
     if code == 0x0C:  # color temperature request
         inc = color_temp_increment or 100
         return f"{3000 + value * inc} K"

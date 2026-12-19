@@ -12,11 +12,16 @@ missing keys use defaults.
 
 [osd]
 monitor = "HDMI-1"         # preferred xrandr monitor/output name
-position = "bottom-center" # bottom-center|bottom-right|bottom-left|top-center|top-right|center
+position = "bottom-center" # bottom-center|bottom-right|bottom-left|top-center|top-left|top-right|center
 margin = 64                # px from monitor edges (0..1000)
 hide_after_ms = 1600       # auto-hide delay (300..30000)
 accent = "#5ac8fa"         # #rrggbb accent used by icons/progress bar
 width = 472                # card width in px (320..720)
+
+[profiles.night]
+brightness = 30
+color_preset = "5000 K"
+volume = 10
 ```
 
 ## Validation
@@ -24,9 +29,13 @@ width = 472                # card width in px (320..720)
 - `[device] bus`: integer bus number, or omit for auto-detection. A numeric
   string is converted; anything else becomes `None`.
 - `[osd] position`: one of `bottom-center`, `bottom-right`, `bottom-left`,
-  `top-center`, `top-right`, `center`.
+  `top-center`, `top-left`, `top-right`, `center`.
 - `[osd] margin`: 0..1000, `hide_after_ms`: 300..30000, `width`: 320..720.
 - `[osd] accent`: string color (default `#5ac8fa`).
+- `[profiles.<name>]`: optional named scene profiles mapping control keys to
+  integers or strings (for example `color_preset = "5000 K"`). Profiles saved
+  via `rikosd profile save` live in `profiles.json` next to `config.toml` and
+  override entries of the same name.
 
 Invalid values print a warning and fall back to defaults (`load_config(...,
 strict=True)` raises `ConfigError` internally). `./bin/rikosd osd reload`
@@ -53,6 +62,7 @@ auto-detect.
 
 - `osd.sock` — OSD daemon Unix socket (mode `0600`),
 - `osd.sock.lock` — single-instance lock for the daemon,
+- `i2c-bus-N.lock` — per-bus advisory lock serializing concurrent DDC/CI access across CLI/GUI/OSD processes,
 - `osd.log` — daemon log (autostarted output),
 - `caps-bus-N.json` — 7-day capabilities cache per bus (see
   [CLI reference](cli.md#capabilities-cache)).

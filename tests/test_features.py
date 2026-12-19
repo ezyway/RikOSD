@@ -32,6 +32,8 @@ class FeatureTokenTests(unittest.TestCase):
         self.assertEqual(parse_feature_token("10"), 0x10)
         self.assertEqual(parse_feature_token("F1"), 0xF1)
         self.assertEqual(parse_feature_token("osd_button"), 0xCA)
+        self.assertEqual(parse_feature_token("reset_factory"), 0x04)
+        self.assertEqual(parse_feature_token("reset_color"), 0x08)
         self.assertEqual(parse_feature_token("colour_preset"), 0x14)
         with self.assertRaises(ValueError):
             parse_feature_token("not-a-feature")
@@ -113,6 +115,9 @@ class DescribeValueTests(unittest.TestCase):
         self.assertEqual(describe_value(FEATURES_BY_CODE[0x0C], 35, 63), "6500 K")
         self.assertEqual(describe_value(FEATURES_BY_CODE[0x0C], 35, 63, color_temp_increment=50), "4750 K")
         self.assertEqual(describe_value(FEATURES_BY_CODE[0x0B], 100), "100 K")
+        self.assertEqual(describe_value(FEATURES_BY_CODE[0x02], 0x01), "No new control values")
+        self.assertEqual(describe_value(FEATURES_BY_CODE[0x02], 0x02), "New control value(s) present")
+        self.assertEqual(describe_value(FEATURES_BY_CODE[0x02], 0xFF), "No user controls are present")
         self.assertEqual(describe_value(FEATURES_BY_CODE[0xC9], 0x0001), "0.1")
         self.assertEqual(describe_value(FEATURES_BY_CODE[0xC8], 0x09), "RealTek (0x09)")
         self.assertEqual(describe_value(FEATURES_BY_CODE[0xDF], 0x0202), "2.2")
@@ -143,6 +148,8 @@ class SafetyTests(unittest.TestCase):
         self.assertIn("blank the display", safety_reason(FEATURES_BY_CODE[0x60]))
         self.assertIn("power", safety_reason(FEATURES_BY_CODE[0xD6]))
         self.assertIn("not verified", safety_reason(FEATURES_BY_CODE[0xCA]))
+        for reset_code in (0x04, 0x05, 0x06, 0x08):
+            self.assertIn("reset", safety_reason(FEATURES_BY_CODE[reset_code]).lower())
         self.assertEqual(safety_reason(FEATURES_BY_CODE[0x0C]), "control is read-only")
         self.assertIn("unknown VCP code", safety_reason(adhoc_spec(0x6D)))
         self.assertEqual(safety_reason(None), "unknown VCP code")

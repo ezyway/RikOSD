@@ -2,21 +2,23 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+import fcntl
+import json
+import os
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
-import json
-import os
-
-from .config import env_mock, load_config, resolve_bus, runtime_dir
+from .config import bus_lock_path, env_mock, load_config, resolve_bus, runtime_dir
 from .device import DdcDevice, Timing
 from .display import bus_info, detect_bus, find_edid_for_mode
 from .edid import EdidInfo
 from .errors import (
     DdcError,
     SafetyError,
+    TransportError,
     UnsupportedFeatureError,
 )
 from .features import (
@@ -34,7 +36,7 @@ from .features import (
     value_fraction,
 )
 from .mock import MockTransport
-from .protocol import VcpResponse
+from .protocol import TimingReport, VcpResponse
 from .transport import I2CTransport
 
 # Ordered list of controls shown by `status`, the OSD daemon client and the GUI.
@@ -63,6 +65,21 @@ OSD_KEYS: tuple[str, ...] = (
     "sharpness",
     "volume",
     "color_preset",
+)
+
+# Safe writable controls captured/restored by scene profiles by default.
+PROFILE_KEYS: tuple[str, ...] = (
+    "brightness",
+    "contrast",
+    "sharpness",
+    "volume",
+    "color_preset",
+    "red_gain",
+    "green_gain",
+    "blue_gain",
+    "red_black",
+    "green_black",
+    "blue_black",
 )
 
 # Read-only identity/firmware facts highlighted by `info`.
@@ -179,7 +196,62 @@ class Monitor:
         self._caps = Capabilities.empty()
         self._caps_loaded = False
         self._lock = threading.RLock()
+        self._bus_lock_depth = 0
         self._color_temp_increment = 100
+
+    @contextmanager
+    def _device_guard(self, *, timeout: float = 10.0) -> Iterator[None]:
+        """Serialize access across threads and processes sharing an I2C bus."""
+        with self._lock:
+            if self.mock or self.bus is None or self._bus_lock_depth > 0:
+                self._bus_lock_depth += 1
+                try:
+                    yield
+                finally:
+                    self._bus_lock_depth -= 1
+                return
+            lock_handle = None
+            try:
+                lock_file = bus_lock_path(self.bus)
+                lock_file.parent.mkdir(parents=True, exist_ok=True)
+                lock_handle = open(lock_file, "a+")
+            except OSError:
+                lock_handle = None
+            if lock_handle is None:
+                self._bus_lock_depth += 1
+                try:
+                    yield
+                finally:
+                    self._bus_lock_depth -= 1
+                return
+            try:
+                deadline = time.monotonic() + timeout
+                while True:
+                    try:
+                        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        if time.monotonic() >= deadline:
+                            raise TransportError(
+                                f"timed out waiting for exclusive access to /dev/i2c-{self.bus}"
+                            )
+                        time.sleep(0.02)
+                    except OSError:
+                        break
+                self._bus_lock_depth += 1
+                try:
+                    yield
+                finally:
+                    self._bus_lock_depth -= 1
+            finally:
+                try:
+                    fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+                try:
+                    lock_handle.close()
+                except OSError:
+                    pass
 
     # -- construction ------------------------------------------------------
     @classmethod
@@ -280,7 +352,7 @@ class Monitor:
         fragment, so a full live read takes ~2 s. `refresh=True` (used by
         `rikosd caps` and `info --refresh-caps`) forces a live read.
         """
-        with self._lock:
+        with self._device_guard():
             if self._caps_loaded and not refresh:
                 return self._caps
             if not refresh:
@@ -350,7 +422,7 @@ class Monitor:
 
     def read(self, token: str | int) -> Reading:
         """Read a feature; never raises for unsupported/broken codes."""
-        with self._lock:
+        with self._device_guard():
             self.capabilities()
             spec = self.spec(token)
             reading = self._read_spec(spec)
@@ -358,7 +430,7 @@ class Monitor:
             return reading
 
     def read_many(self, tokens: Iterable[str | int]) -> list[Reading]:
-        with self._lock:
+        with self._device_guard():
             self.capabilities()
             out = []
             for token in tokens:
@@ -459,7 +531,7 @@ class Monitor:
         verify: bool = True,
     ) -> Reading:
         """Write a feature value (guarded for dangerous/unknown controls)."""
-        with self._lock:
+        with self._device_guard():
             self.capabilities()
             spec = self.spec(token)
             self._require_writable(spec, force)
@@ -487,7 +559,7 @@ class Monitor:
         verify: bool = True,
     ) -> Reading:
         """Adjust a continuous control by delta, clamped to [0, max]."""
-        with self._lock:
+        with self._device_guard():
             self.capabilities()
             spec = self.spec(token)
             self._require_writable(spec, force)
@@ -508,12 +580,85 @@ class Monitor:
             )
 
     def save_settings(self) -> None:
-        with self._lock:
+        with self._device_guard():
             self.device.save_settings()
+
+    def timing_report(self) -> TimingReport:
+        """Query the monitor's live timing report (DDC/CI opcode 0x07)."""
+        with self._device_guard():
+            return self.device.get_timing()
+
+    # -- profiles ----------------------------------------------------------
+    def capture_profile(self, keys: Iterable[str | int] | None = None) -> dict[str, Any]:
+        """Read supported controls into a serializable profile dictionary."""
+        targets = tuple(keys) if keys is not None else PROFILE_KEYS
+        out: dict[str, Any] = {}
+        with self._device_guard():
+            readings = self.read_many(targets)
+            for reading in readings:
+                if not reading.ok:
+                    continue
+                spec = reading.spec
+                if spec.is_menu and spec.values:
+                    out[spec.key] = spec.label(reading.value)
+                else:
+                    out[spec.key] = reading.value
+        return out
+
+    def apply_profile(
+        self,
+        values: dict[str, Any],
+        *,
+        force: bool = False,
+        verify: bool = True,
+    ) -> list[tuple[Reading, bool]]:
+        """Validate and apply a profile dict; returns [(reading, changed), ...].
+
+        All feature names, safety rules and values are checked before anything
+        is written. Controls already at their target value are skipped to avoid
+        unnecessary NVRAM writes.
+        """
+        with self._device_guard():
+            caps = self.capabilities()
+            plan: list[tuple[FeatureSpec, int]] = []
+            for token, raw_value in values.items():
+                spec = self.spec(token)
+                self._require_writable(spec, force)
+                if isinstance(raw_value, str):
+                    try:
+                        parsed = parse_value_for_set(raw_value, spec)
+                    except ValueError:
+                        if not force:
+                            raise
+                        parsed = parse_value(raw_value, None)
+                else:
+                    parsed = int(raw_value)
+                if not 0 <= parsed <= 0xFFFF:
+                    raise ValueError(f"value {parsed} for {spec.name} must be in 0..65535")
+                plan.append((spec, parsed))
+
+            results: list[tuple[Reading, bool]] = []
+            for spec, target in plan:
+                current = self._read_spec(spec)
+                if current.error and not current.supported:
+                    raise DdcError(f"cannot read {spec.name} before writing: {current.error}")
+                if current.supported and current.value == target:
+                    results.append((current, False))
+                    continue
+                reading = self._apply(
+                    spec,
+                    target,
+                    force=force,
+                    verify=verify,
+                    current=current,
+                    caps=caps,
+                )
+                results.append((reading, True))
+            return results
 
     # -- probing -----------------------------------------------------------
     def probe(self, token: str | int, *, attempts: int = 2) -> ProbeResult:
-        with self._lock:
+        with self._device_guard():
             self.capabilities()
             code = parse_feature_token(token) if isinstance(token, str) else int(token)
             spec = FEATURES_BY_CODE.get(code) or adhoc_spec(
@@ -554,7 +699,7 @@ class Monitor:
         return {r.code: r for r in self.status(tokens)}
 
     def info(self, *, refresh_caps: bool = False) -> dict[str, Any]:
-        with self._lock:
+        with self._device_guard():
             caps = self.capabilities(refresh=refresh_caps)
             _path, edid = find_edid_for_mode(self.mock)
             facts: dict[str, Reading] = {}

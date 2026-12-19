@@ -39,7 +39,9 @@ DISPLAY_ADDR_ALT = 0x50  # used in response checksum per spec
 OP_GET_VCP = 0x01
 OP_GET_VCP_REPLY = 0x02
 OP_SET_VCP = 0x03
+OP_TIMING_REQUEST = 0x07
 OP_SAVE_SETTINGS = 0x0C
+OP_TIMING_REPLY = 0x4E
 OP_CAPABILITIES_REQUEST = 0xF3
 OP_CAPABILITIES_REPLY = 0xE3
 OP_TABLE_READ_REQUEST = 0xE2
@@ -52,6 +54,7 @@ MAX_RESPONSE_DATA = 35  # opcode + up to 34 payload bytes
 # largest valid frame so the "double 0x6E" quirk and trailing adapter padding
 # bytes do not confuse the parser.
 VCP_READ_LEN = 12
+TIMING_READ_LEN = 12
 DEFAULT_READ_LEN = 12
 CAPS_READ_LEN = 40
 
@@ -107,6 +110,10 @@ def build_capabilities_request(offset: int = 0) -> bytes:
 
 def build_save_settings() -> bytes:
     return build_request([OP_SAVE_SETTINGS])
+
+
+def build_timing_request() -> bytes:
+    return build_request([OP_TIMING_REQUEST])
 
 
 def build_table_read_request(vcp: int, offset: int = 0) -> bytes:
@@ -260,6 +267,77 @@ def parse_capabilities_fragment(
             f"capabilities fragment offset {offset}, expected {expected_offset}"
         )
     return CapabilitiesFragment(offset=offset, text=frame.payload[2:], raw=frame.raw)
+
+
+@dataclass(frozen=True)
+class TimingReport:
+    """Parsed reply to a DDC/CI Timing Request (opcode 0x07 -> reply 0x4E).
+
+    VESA DDC/CI encodes H-frequency in units of 0.01 kHz (10 Hz) and
+    V-frequency in units of 0.01 Hz as big-endian 16-bit integers.
+    """
+
+    status: int
+    h_freq_raw: int
+    v_freq_raw: int
+    raw: bytes
+
+    @property
+    def out_of_range(self) -> bool:
+        return bool(self.status & 0x80)
+
+    @property
+    def unstable(self) -> bool:
+        return bool(self.status & 0x40)
+
+    @property
+    def h_sync_positive(self) -> bool:
+        return bool(self.status & 0x02)
+
+    @property
+    def v_sync_positive(self) -> bool:
+        return bool(self.status & 0x01)
+
+    @property
+    def h_freq_khz(self) -> float:
+        return self.h_freq_raw / 100.0
+
+    @property
+    def v_freq_hz(self) -> float:
+        return self.v_freq_raw / 100.0
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "status": f"0x{self.status:02X}",
+            "out_of_range": self.out_of_range,
+            "unstable": self.unstable,
+            "h_sync": "+" if self.h_sync_positive else "-",
+            "v_sync": "+" if self.v_sync_positive else "-",
+            "h_freq_raw": self.h_freq_raw,
+            "h_freq_khz": round(self.h_freq_khz, 2),
+            "v_freq_raw": self.v_freq_raw,
+            "v_freq_hz": round(self.v_freq_hz, 2),
+            "raw": format_hex(self.raw),
+        }
+
+
+def parse_timing_report(raw: bytes) -> TimingReport:
+    frame = parse_frame(raw)
+    if frame.opcode != OP_TIMING_REPLY:
+        raise ProtocolError(
+            f"unexpected reply opcode 0x{frame.opcode:02X} for timing request"
+        )
+    if len(frame.payload) != 5:
+        raise ProtocolError(
+            f"invalid timing reply payload length {len(frame.payload)}: {frame.raw.hex(' ')}"
+        )
+    status, hf_hi, hf_lo, vf_hi, vf_lo = frame.payload
+    return TimingReport(
+        status=status,
+        h_freq_raw=(hf_hi << 8) | hf_lo,
+        v_freq_raw=(vf_hi << 8) | vf_lo,
+        raw=frame.raw,
+    )
 
 
 def format_hex(data: bytes) -> str:

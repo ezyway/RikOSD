@@ -23,11 +23,13 @@ Global options may be given before or after the subcommand.
 | `adjust FEATURE DELTA [--force] [--no-verify] [--osd]` | Relative change for continuous controls, clamped to range |
 | `controls` | List known features, value labels and safety status |
 | `caps` | Read and parse the MCCS capabilities string (always live) |
-| `probe [CODES ...]` | Raw read-only probe of VCP codes (default: every known code) |
-| `watch [--interval S] [--count N] [--codes ...]` | Poll controls and print changes (one JSON line per event with `--json`) |
+| `timing [--raw]` | Query the live DDC/CI timing report (opcode `0x07` → `0x4E`) |
+| `probe [--all] [--attempts N] [--only-supported] [--save PATH] [--diff PATH] [CODES ...]` | Raw read-only probe, full `0x00..0xFF` sweep, snapshot save and diff |
+| `watch [--interval S] [--count N] [--codes ...] [--osd] [--new-control]` | Poll controls, pop the OSD on changes and optionally poll VCP `0x02` |
+| `profile list \| show \| apply \| save \| delete` | Manage and apply saved scene profiles (`config.toml` + `profiles.json`) |
 | `save` | Send the "save current settings" VCP command |
 | `buses` | List I2C adapters and accessibility |
-| `osd ...` | Control the OSD overlay daemon (`serve`, `ping`, `show`, `notify`, `demo`, `hide`, `reload`, `quit`) |
+| `osd ...` | Control the OSD overlay daemon (`serve`, `ping`, `show`, `notify`, `demo`, `menu`, `hide`, `reload`, `quit`) |
 | `gui` | Launch the GTK4/libadwaita controller app |
 
 `buses` also prints the shell command for installing the udev rule when an
@@ -49,6 +51,13 @@ VCP codes (`0x10`, `10`). Menu features accept labels or hex values:
 ./bin/rikosd probe 0x10 0xc0 0xf1
 ./bin/rikosd get brightness --json
 ./bin/rikosd set brightness 80 --osd   # also pops the custom OSD card
+./bin/rikosd timing --raw
+./bin/rikosd probe --all --only-supported --save base.json
+./bin/rikosd probe --all --diff base.json
+./bin/rikosd watch --osd --new-control
+./bin/rikosd profile save night
+./bin/rikosd profile apply night --osd
+./bin/rikosd osd menu                # toggle interactive floating OSD menu
 ```
 
 ## Exit codes
@@ -69,6 +78,8 @@ Writes are blocked with exit code `3` unless `--force` is passed for:
 - **Power mode** (`0xD6`) — can blank or sleep the display.
 - **OSD / button control** (`0xCA`) — stock Realtek default `0x0001`
   (host power control unsupported).
+- **Factory reset commands** (`0x04`, `0x05`, `0x06`, `0x08`) — declared
+  momentary reset commands.
 - **Color temperature request** (`0x0C`) — treated as read-only.
 - **Unknown / undeclared raw VCP codes** — e.g. `set 0x6d 5 --force`.
 

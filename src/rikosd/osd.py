@@ -7,6 +7,7 @@ by the CLI/GUI (see ipc.py) using newline-delimited JSON messages:
     {"cmd": "show", "title": "Brightness", "text": "95%",
      "fraction": 0.95, "icon": "display-brightness-symbolic",
      "accent": "#5ac8fa", "timeout_ms": 1600}
+    {"cmd": "menu", "action": "toggle", "mock": false, "bus": 9}
     {"cmd": "hide"} | {"cmd": "ping"} | {"cmd": "reload"} | {"cmd": "quit"}
 """
 
@@ -15,21 +16,35 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import queue
 import signal
 import socket
 import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, IO
+from typing import Any, Callable, IO
 
 from . import __version__
-from .config import load_config, socket_path
+from .config import all_profiles, load_config, socket_path
 from .display import MonitorGeometry, compute_osd_position, list_x_monitors, pick_x_monitor
+from .features import FEATURES_BY_KEY, FeatureSpec, describe_value
 from .ipc import sanitize_color
+from .monitor import Monitor
 
 OSD_HEIGHT = 112
 TOP_BAR_HEIGHT = 36
+MENU_WIDTH = 440
+MENU_HEIGHT = 380
+
+# (feature key, default step size for continuous controls)
+MENU_CONTROLS: tuple[tuple[str, int], ...] = (
+    ("brightness", 5),
+    ("contrast", 5),
+    ("sharpness", 1),
+    ("volume", 5),
+    ("color_preset", 1),
+)
 
 DEFAULT_ICON = "dialog-information-symbolic"
 FALLBACK_ICONS = (
@@ -37,6 +52,28 @@ FALLBACK_ICONS = (
     "emblem-system-symbolic",
     "display-symbolic",
 )
+
+
+def step_menu_value(
+    spec: FeatureSpec,
+    current_value: int,
+    max_value: int,
+    direction: int,
+    step: int = 5,
+) -> int:
+    """Compute the next value when stepping a menu control left/right."""
+    sign = 1 if direction >= 0 else -1
+    if spec.is_menu and spec.values:
+        allowed = list(spec.allowed_values)
+        if not allowed:
+            return current_value
+        if current_value in allowed:
+            idx = (allowed.index(current_value) + sign) % len(allowed)
+            return allowed[idx]
+        return allowed[0] if sign > 0 else allowed[-1]
+    upper = max_value if max_value > 0 else 100
+    delta = max(1, int(step)) * sign
+    return max(0, min(upper, current_value + delta))
 
 
 def _color_rgb(hex_color: str) -> tuple[int, int, int]:
@@ -115,6 +152,74 @@ progressbar.osd-progress progress {{
     border: none;
     border-radius: 5px;
     min-height: 9px;
+}}
+.osd-menu-card {{
+    background-color: rgba(11, 16, 26, 0.95);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 22px;
+    padding: 18px 20px;
+}}
+.osd-menu-header {{
+    color: #ffffff;
+    font-family: Sans;
+    font-size: 16px;
+    font-weight: 700;
+}}
+.osd-menu-status {{
+    color: rgba(222, 233, 248, 0.72);
+    font-family: Sans;
+    font-size: 12px;
+}}
+.osd-menu-row {{
+    background-color: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 14px;
+    padding: 10px 12px;
+}}
+.osd-menu-row-selected {{
+    background-color: rgba({r}, {g}, {b}, 0.16);
+    border: 1px solid rgba({r}, {g}, {b}, 0.60);
+}}
+.osd-menu-label {{
+    color: #eaf2ff;
+    font-family: Sans;
+    font-size: 14px;
+    font-weight: 600;
+}}
+.osd-menu-val {{
+    color: #ffffff;
+    font-family: Sans;
+    font-size: 14px;
+    font-weight: 700;
+}}
+button.osd-menu-btn {{
+    background-image: none;
+    background-color: rgba(255, 255, 255, 0.09);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    min-width: 34px;
+    min-height: 32px;
+    padding: 2px 8px;
+    font-weight: 700;
+}}
+button.osd-menu-btn:hover {{
+    background-color: rgba({r}, {g}, {b}, 0.30);
+    border-color: rgba({r}, {g}, {b}, 0.55);
+}}
+button.osd-menu-profile {{
+    background-image: none;
+    background-color: rgba(255, 255, 255, 0.07);
+    color: #eaf2ff;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 12px;
+    padding: 5px 12px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+button.osd-menu-profile:hover {{
+    background-color: rgba({r}, {g}, {b}, 0.28);
+    border-color: rgba({r}, {g}, {b}, 0.55);
 }}
 """
 
@@ -228,6 +333,19 @@ class OsdDaemon:
         self._quitting = False
         self._server: OsdIpcServer | None = None
         self._loop: Any = None
+
+        # Interactive floating OSD menu (built lazily on first `cmd: menu`).
+        self._menu_window: Any = None
+        self._menu_visible = False
+        self._menu_mock = False
+        self._menu_bus: int | None = None
+        self._menu_selected = 0
+        self._menu_rows: list[dict[str, Any]] = []
+        self._menu_profiles_box: Any = None
+        self._menu_status_label: Any = None
+        self._menu_write_timers: dict[str, int] = {}
+        self._menu_queue: "queue.Queue[tuple[Callable[[], Any], Callable[[Any, Exception | None], None] | None]] | None" = None
+        self._menu_worker: threading.Thread | None = None
 
         self._build_ui()
 
@@ -468,11 +586,390 @@ class OsdDaemon:
     def reload_config(self) -> dict[str, Any]:
         self.cfg = load_config()
         self.osd_cfg = self.cfg["osd"]
+        self.width = int(self.osd_cfg.get("width", 472))
         self._apply_accent(sanitize_color(self.osd_cfg.get("accent"), "#5ac8fa"))
         if self._visible:
             self._position_window()
             self.window.set_keep_above(True)
+        if getattr(self, "_menu_window", None) is not None:
+            self._rebuild_menu_profiles()
+            if self._menu_visible:
+                self._position_menu_window()
         return dict(self.osd_cfg)
+
+    # -- interactive OSD menu ----------------------------------------------
+    def _ensure_menu_worker(self) -> None:
+        if self._menu_worker is not None and self._menu_worker.is_alive():
+            return
+        self._menu_queue = queue.Queue()
+
+        def worker_loop() -> None:
+            assert self._menu_queue is not None
+            while True:
+                item = self._menu_queue.get()
+                if item is None:  # type: ignore[comparison-overlap]
+                    break
+                fn, on_done = item
+                try:
+                    result = fn()
+                    err: Exception | None = None
+                except Exception as exc:
+                    result = None
+                    err = exc
+                if on_done is not None:
+                    self._GLib.idle_add(self._deliver_menu_result, on_done, result, err)
+
+        self._menu_worker = threading.Thread(target=worker_loop, name="rikosd-osd-menu", daemon=True)
+        self._menu_worker.start()
+
+    @staticmethod
+    def _deliver_menu_result(
+        on_done: Callable[[Any, Exception | None], None],
+        result: Any,
+        error: Exception | None,
+    ) -> bool:
+        try:
+            on_done(result, error)
+        except Exception as exc:
+            print(f"rikosd osd: menu callback error: {exc}", file=sys.stderr, flush=True)
+        return False
+
+    def _submit_menu_job(
+        self,
+        fn: Callable[[], Any],
+        on_done: Callable[[Any, Exception | None], None] | None = None,
+    ) -> None:
+        self._ensure_menu_worker()
+        assert self._menu_queue is not None
+        self._menu_queue.put((fn, on_done))
+
+    def _open_menu_monitor(self) -> Monitor:
+        return Monitor.open(
+            bus=self._menu_bus,
+            mock=self._menu_mock,
+            config=self.cfg,
+        )
+
+    def _build_menu_ui(self) -> None:
+        Gtk = self._Gtk
+        Gdk = self._Gdk
+
+        win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+        win.set_title("RikOSD Menu")
+        win.set_decorated(False)
+        win.set_resizable(False)
+        win.set_keep_above(True)
+        win.set_skip_taskbar_hint(True)
+        win.set_skip_pager_hint(True)
+        win.set_accept_focus(True)
+        win.set_focus_on_map(True)
+        win.set_type_hint(Gdk.WindowTypeHint.DIALOG)
+        win.stick()
+        win.set_default_size(MENU_WIDTH, MENU_HEIGHT)
+        screen = win.get_screen()
+        visual = screen.get_rgba_visual()
+        if visual is not None:
+            win.set_visual(visual)
+        win.set_app_paintable(True)
+        win.connect("delete-event", lambda *a: (self.close_menu() or True))
+        win.connect("key-press-event", self._on_menu_key)
+
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        card.get_style_context().add_class("osd-menu-card")
+
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        title = Gtk.Label(label="RikOSD Controls")
+        title.set_xalign(0.0)
+        title.set_hexpand(True)
+        title.get_style_context().add_class("osd-menu-header")
+        refresh_btn = Gtk.Button(label="↻")
+        refresh_btn.get_style_context().add_class("osd-menu-btn")
+        refresh_btn.set_tooltip_text("Refresh values")
+        refresh_btn.set_can_focus(False)
+        refresh_btn.connect("clicked", lambda *a: self._refresh_menu())
+        close_btn = Gtk.Button(label="×")
+        close_btn.get_style_context().add_class("osd-menu-btn")
+        close_btn.set_tooltip_text("Close (Esc)")
+        close_btn.set_can_focus(False)
+        close_btn.connect("clicked", lambda *a: self.close_menu())
+        header.pack_start(title, True, True, 0)
+        header.pack_end(close_btn, False, False, 0)
+        header.pack_end(refresh_btn, False, False, 0)
+        card.pack_start(header, False, False, 0)
+
+        self._menu_rows = []
+        for idx, (key, step) in enumerate(MENU_CONTROLS):
+            spec = FEATURES_BY_KEY[key]
+            row_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            row_box.get_style_context().add_class("osd-menu-row")
+
+            event_box = Gtk.EventBox()
+            event_box.add(row_box)
+            event_box.connect("button-press-event", lambda _w, _e, i=idx: self._select_menu_row(i))
+
+            top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            icon = Gtk.Image.new_from_icon_name(self._resolve_icon(spec.icon), Gtk.IconSize.BUTTON)
+            icon.set_pixel_size(18)
+            label = Gtk.Label(label=spec.name)
+            label.set_xalign(0.0)
+            label.set_hexpand(True)
+            label.get_style_context().add_class("osd-menu-label")
+
+            minus_btn = Gtk.Button(label="−")
+            minus_btn.get_style_context().add_class("osd-menu-btn")
+            minus_btn.set_can_focus(False)
+            minus_btn.connect("clicked", lambda _w, i=idx: self._step_menu_row(i, -1))
+
+            val_label = Gtk.Label(label="--")
+            val_label.set_width_chars(8)
+            val_label.set_xalign(0.5)
+            val_label.get_style_context().add_class("osd-menu-val")
+
+            plus_btn = Gtk.Button(label="+")
+            plus_btn.get_style_context().add_class("osd-menu-btn")
+            plus_btn.set_can_focus(False)
+            plus_btn.connect("clicked", lambda _w, i=idx: self._step_menu_row(i, +1))
+
+            top.pack_start(icon, False, False, 0)
+            top.pack_start(label, True, True, 0)
+            top.pack_start(minus_btn, False, False, 0)
+            top.pack_start(val_label, False, False, 0)
+            top.pack_start(plus_btn, False, False, 0)
+            row_box.pack_start(top, False, False, 0)
+
+            bar = None
+            if spec.is_continuous:
+                bar = Gtk.ProgressBar()
+                bar.set_show_text(False)
+                bar.get_style_context().add_class("osd-progress")
+                row_box.pack_start(bar, False, False, 0)
+
+            card.pack_start(event_box, False, False, 0)
+            self._menu_rows.append(
+                {
+                    "spec": spec,
+                    "step": step,
+                    "box": row_box,
+                    "value_label": val_label,
+                    "bar": bar,
+                    "value": 0,
+                    "max": 100 if spec.is_continuous else 0,
+                    "supported": False,
+                }
+            )
+
+        self._menu_profiles_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._menu_profiles_box.set_no_show_all(True)
+        card.pack_start(self._menu_profiles_box, False, False, 2)
+
+        hint = Gtk.Label(label="↑/↓ select · ←/→ adjust · R refresh · Esc close")
+        hint.set_xalign(0.0)
+        hint.get_style_context().add_class("osd-menu-status")
+        self._menu_status_label = hint
+        card.pack_start(hint, False, False, 0)
+
+        win.add(card)
+        self._menu_window = win
+        self._rebuild_menu_profiles()
+        self._update_menu_selection()
+
+    def _rebuild_menu_profiles(self) -> None:
+        Gtk = self._Gtk
+        box = getattr(self, "_menu_profiles_box", None)
+        if box is None:
+            return
+        for child in list(box.get_children()):
+            box.remove(child)
+        profiles = all_profiles(self.cfg)
+        if not profiles:
+            box.hide()
+            return
+        for name in list(profiles)[:5]:
+            btn = Gtk.Button(label=name)
+            btn.get_style_context().add_class("osd-menu-profile")
+            btn.set_can_focus(False)
+            btn.connect("clicked", lambda _w, n=name: self._apply_menu_profile(n))
+            box.pack_start(btn, True, True, 0)
+            btn.show()
+        box.show()
+
+    def _update_menu_selection(self) -> None:
+        for idx, row in enumerate(self._menu_rows):
+            ctx = row["box"].get_style_context()
+            if idx == self._menu_selected:
+                ctx.add_class("osd-menu-row-selected")
+            else:
+                ctx.remove_class("osd-menu-row-selected")
+
+    def _select_menu_row(self, index: int) -> None:
+        if 0 <= index < len(self._menu_rows):
+            self._menu_selected = index
+            self._update_menu_selection()
+
+    def _position_menu_window(self) -> None:
+        if self._menu_window is None:
+            return
+        mon = self._target_monitor()
+        alloc = self._menu_window.get_allocation()
+        width = max(MENU_WIDTH, int(alloc.width or MENU_WIDTH))
+        height = max(MENU_HEIGHT, int(alloc.height or MENU_HEIGHT))
+        margin = int(self.osd_cfg.get("margin", 64))
+        x, y = compute_osd_position(mon, width, height, position="center", margin=margin)
+        self._menu_window.move(x, y)
+
+    def _render_menu_row(self, row: dict[str, Any]) -> None:
+        spec: FeatureSpec = row["spec"]
+        if not row["supported"]:
+            row["value_label"].set_text("--")
+            if row["bar"] is not None:
+                row["bar"].set_fraction(0.0)
+            return
+        row["value_label"].set_text(describe_value(spec, row["value"], row["max"]))
+        if row["bar"] is not None:
+            upper = row["max"] if row["max"] > 0 else 100
+            row["bar"].set_fraction(max(0.0, min(1.0, row["value"] / upper)))
+
+    def _set_menu_status(self, text: str) -> None:
+        if self._menu_status_label is not None:
+            self._menu_status_label.set_text(text)
+
+    def _refresh_menu(self) -> None:
+        self._set_menu_status("Reading monitor settings…")
+        keys = [k for k, _ in MENU_CONTROLS]
+
+        def work():
+            with self._open_menu_monitor() as monitor:
+                return monitor.read_many(keys)
+
+        def done(readings, error) -> None:
+            if error is not None:
+                self._set_menu_status(f"Read failed: {error}")
+                return
+            by_code = {r.code: r for r in readings}
+            for row in self._menu_rows:
+                spec: FeatureSpec = row["spec"]
+                r = by_code.get(spec.code)
+                if r is not None and r.ok:
+                    row["supported"] = True
+                    row["value"] = r.value
+                    row["max"] = r.max_value
+                else:
+                    row["supported"] = False
+                self._render_menu_row(row)
+            label = "mock" if self._menu_mock else "live"
+            self._set_menu_status(f"↑/↓ select · ←/→ adjust · R refresh · Esc close ({label})")
+
+        self._submit_menu_job(work, done)
+
+    def _step_menu_row(self, index: int, direction: int) -> None:
+        if not (0 <= index < len(self._menu_rows)):
+            return
+        self._select_menu_row(index)
+        row = self._menu_rows[index]
+        if not row["supported"]:
+            return
+        spec: FeatureSpec = row["spec"]
+        target = step_menu_value(spec, row["value"], row["max"], direction, step=row["step"])
+        if target == row["value"]:
+            return
+        row["value"] = target
+        self._render_menu_row(row)
+
+        old_timer = self._menu_write_timers.pop(spec.key, None)
+        if old_timer is not None:
+            try:
+                self._GLib.source_remove(old_timer)
+            except Exception:
+                pass
+
+        def commit(key=spec.key, val=target, row_ref=row) -> bool:
+            self._menu_write_timers.pop(key, None)
+
+            def work():
+                with self._open_menu_monitor() as monitor:
+                    return monitor.set(key, val)
+
+            def done(reading, error) -> None:
+                if error is not None:
+                    self._set_menu_status(f"Write failed ({key}): {error}")
+                    return
+                row_ref["value"] = reading.value
+                row_ref["max"] = reading.max_value
+                self._render_menu_row(row_ref)
+                self._set_menu_status(f"{reading.name} = {reading.text()}")
+
+            self._submit_menu_job(work, done)
+            return False
+
+        self._menu_write_timers[spec.key] = self._GLib.timeout_add(120, commit)
+
+    def _apply_menu_profile(self, name: str) -> None:
+        profiles = all_profiles(self.cfg)
+        entry = profiles.get(name)
+        if entry is None:
+            return
+        _source, values = entry
+        self._set_menu_status(f"Applying profile {name}…")
+
+        def work():
+            with self._open_menu_monitor() as monitor:
+                return monitor.apply_profile(values)
+
+        def done(_results, error) -> None:
+            if error is not None:
+                self._set_menu_status(f"Profile {name} failed: {error}")
+                return
+            self._refresh_menu()
+
+        self._submit_menu_job(work, done)
+
+    def _on_menu_key(self, _widget: Any, event: Any) -> bool:
+        Gdk = self._Gdk
+        key = event.keyval
+        if key in (Gdk.KEY_Escape, Gdk.KEY_q, Gdk.KEY_Q):
+            self.close_menu()
+            return True
+        if key in (Gdk.KEY_Up, Gdk.KEY_k, Gdk.KEY_K):
+            self._select_menu_row((self._menu_selected - 1) % len(self._menu_rows))
+            return True
+        if key in (Gdk.KEY_Down, Gdk.KEY_j, Gdk.KEY_J):
+            self._select_menu_row((self._menu_selected + 1) % len(self._menu_rows))
+            return True
+        if key in (Gdk.KEY_Left, Gdk.KEY_h, Gdk.KEY_H, Gdk.KEY_minus, Gdk.KEY_KP_Subtract):
+            self._step_menu_row(self._menu_selected, -1)
+            return True
+        if key in (Gdk.KEY_Right, Gdk.KEY_l, Gdk.KEY_L, Gdk.KEY_plus, Gdk.KEY_equal, Gdk.KEY_KP_Add):
+            self._step_menu_row(self._menu_selected, +1)
+            return True
+        if key in (Gdk.KEY_r, Gdk.KEY_R):
+            self._refresh_menu()
+            return True
+        return False
+
+    def open_menu(self, *, mock: bool = False, bus: int | None = None) -> None:
+        self._menu_mock = bool(mock)
+        self._menu_bus = bus if isinstance(bus, int) and not isinstance(bus, bool) else None
+        if self._visible:
+            self.hide_now()
+        if self._menu_window is None:
+            self._build_menu_ui()
+        else:
+            self._rebuild_menu_profiles()
+        self._menu_visible = True
+        self._menu_window.show_all()
+        if self._menu_profiles_box is not None and not all_profiles(self.cfg):
+            self._menu_profiles_box.hide()
+        self._position_menu_window()
+        self._menu_window.present()
+        self._refresh_menu()
+
+    def close_menu(self) -> None:
+        self._menu_visible = False
+        if self._menu_window is not None:
+            try:
+                self._menu_window.hide()
+            except Exception:
+                pass
 
     # -- message handling --------------------------------------------------
     def handle_message(self, msg: dict[str, Any]) -> dict[str, Any]:
@@ -480,8 +977,18 @@ class OsdDaemon:
         if cmd in ("show", "notify"):
             self.show_message(msg)
             return {"ok": True, "visible": True}
+        if cmd == "menu":
+            action = str(msg.get("action") or "toggle").lower()
+            if action == "close" or (action == "toggle" and self._menu_visible):
+                self.close_menu()
+                return {"ok": True, "menu_visible": False}
+            if action in ("open", "toggle"):
+                self.open_menu(mock=bool(msg.get("mock", False)), bus=msg.get("bus"))
+                return {"ok": True, "menu_visible": True}
+            return {"ok": False, "error": f"unknown menu action {action!r}"}
         if cmd == "hide":
             self.hide_now()
+            self.close_menu()
             return {"ok": True, "visible": False}
         if cmd == "ping":
             return {
@@ -489,6 +996,7 @@ class OsdDaemon:
                 "pid": os.getpid(),
                 "version": __version__,
                 "visible": self._visible,
+                "menu_visible": self._menu_visible,
                 "socket": str(socket_path()),
             }
         if cmd == "reload":
@@ -531,6 +1039,17 @@ class OsdDaemon:
         self._cancel_hide_timer()
         self._cancel_fade()
         self._cancel_position_timer()
+        for timer_id in list(getattr(self, "_menu_write_timers", {}).values()):
+            try:
+                self._GLib.source_remove(timer_id)
+            except Exception:
+                pass
+        menu_window = getattr(self, "_menu_window", None)
+        if menu_window is not None:
+            try:
+                menu_window.hide()
+            except Exception:
+                pass
         if self._server is not None:
             self._server.stop()
         try:
