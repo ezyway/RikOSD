@@ -1,0 +1,9 @@
+# RikOSD: allow non-root DDC/CI access to I2C adapters.
+# Installed to /etc/udev/rules.d/60-rikosd-i2c.rules by scripts/install-udev.sh.
+
+# Active local desktop sessions get a per-device ACL via systemd-logind (uaccess).
+SUBSYSTEM=="i2c-dev", TAG+="uaccess"
+
+# Fallback for headless setups / non-logind sessions: members of the i2c group
+# can read and write the adapter nodes.
+SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", GROUP="i2c", MODE="0660"

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=RikOSD
+GenericName=Monitor Controller
+Comment=Control the Riitek portable monitor via DDC/CI and show a custom OSD
+Exec=rikosd gui
+Icon=dev.riktek.RikOSD
+Terminal=false
+Categories=Settings;HardwareSettings;Monitor;
+Keywords=monitor;ddc;ddci;ddcutil;brightness;contrast;volume;osd;riitek;portable;
+StartupNotify=true
+StartupWMClass=rikosd
