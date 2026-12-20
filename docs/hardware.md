@@ -33,10 +33,14 @@ Initial hardware/DDC findings are documented in
 | `0xD6` | Power mode | DPM On, DPMS Off | locked behind `--force` |
 | `0xCA` | OSD/button control | `0x0001` | locked behind `--force` |
 
-Unsupported/broken on this unit: `0xC0` (malformed response), `0x7E`
-(timeout), `0xFD`/`0xFF` unsupported. Identity reads (`0xC8` RealTek `0x09`,
-`0xC9` firmware `0.1`, `0xDF` VCP `2.2`, `0xB6` LCD, `0xB2` RGB vertical
-stripe, panel type, etc.) are shown by `rikosd info` and `status --all`.
+Unsupported/broken on this unit: `0xC0` (malformed response reusing stale
+buffer), `0x7E` (firmware hardcodes length `0x89` instead of `0x88` — see
+[Firmware memory map](firmware-map.md#get-vcp-ccase-table-0x55073-36-entries)),
+`0xFD`/`0xFF` unsupported. Note: `0xAC` encodes H-frequency in Hz split across
+`max` (high 16 bits) and `current` (low 16 bits), e.g. `(1 << 16) | 1964 =
+67500 Hz`. Identity reads (`0xC8` RealTek `0x09`, `0xC9` firmware `0.1`, `0xDF`
+VCP `2.2`, `0xB6` LCD, `0xB2` RGB vertical stripe, panel type, etc.) are shown
+by `rikosd info` and `status --all`.
 
 ## Limitations and notes
 

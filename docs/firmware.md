@@ -1,10 +1,12 @@
 # Firmware research and backup prep
 
-> **Status (2026-12-19): research only.** No firmware dump, patch or flash has
-> been attempted on this unit. RikOSD does not implement ISP or flash tools —
-> it uses standard DDC/CI only. The first live step, after physical teardown
-> and identification, is a verified full backup. Never write firmware without
-> a matching double-read backup and an explicit go-ahead.
+> **Status (2026-12-19): read-only backup + offline mapping complete.**
+> A byte-identical double-read 512 KiB SPI flash backup (`P25Q40`-class, JEDEC
+> `85 60 13`, `SR1=0xFC`) was taken over HDMI ISP slave `0x4A` and is stored
+> **outside git** in `~/rikosd-dumps/`. Full memory map, VCP handler analysis,
+> OSD assets, and open-source prior-art comparison live in
+> [Firmware memory map](firmware-map.md). **Zero flash writes have been
+> performed.** RikOSD itself uses standard DDC/CI only.
 
 ## What is known and unknown
 

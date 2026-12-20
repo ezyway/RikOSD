@@ -44,9 +44,10 @@ src/rikosd/
 tests/                     unittest suite
 scripts/                   setup-deps.sh, test.sh, install-udev.sh, install-user.sh,
                            install-gnome-shortcuts.py
+tools/firmware/            Offline 8051/VLC/dump inspectors, delta patcher, guarded ISP tools
 packaging/                 udev rule, .desktop file, systemd user service
 assets/rikosd.svg          App icon
-docs/                      Guides (installation, CLI, GUI, OSD, configuration, hardware, firmware, development)
+docs/                      Guides (installation, CLI, GUI, OSD, configuration, hardware, firmware, firmware-map, development)
 docs/screenshots/          GUI and OSD screenshots used in the docs
 captures/                  Raw EDID/DDC captures and ddcutil reference output
 FINDINGS.md                Initial hardware/DDC findings

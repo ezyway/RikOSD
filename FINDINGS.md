@@ -45,21 +45,21 @@ Connection at capture time: laptop HDMI -> monitor mini-HDMI (no USB touch devic
 | 0xD6 | Power mode | DPM On, DPMS Off | values 0x01, 0x04, 0x05 |
 | 0xCA | OSD/Button control | sl=0x01, sh=0x00 | host power control unsupported; value is stock Realtek default |
 | 0x52 | Active control | 0x00 | |
-| 0xAC/0xAE | H/V frequency | 1964 (bogus-looking) / 60.00 Hz | |
+| 0xAC/0xAE | H/V frequency | `max=1, cur=1964` (= `67500 Hz` hi/lo split) / `60.00 Hz` | see [`docs/firmware-map.md`](docs/firmware-map.md) |
 | 0xB2/B6 | Subpixel / panel type | RGB vertical stripe / LCD | |
 | 0xC6 | Application enable key | 0x005A | |
 | 0xF1 | Manufacturer-specific | 0x0001 (mh=ff ml=ff sh=00 sl=01) | unknown meaning |
 
-Unsupported/broken: 0xC0 usage time (returns malformed response), 0x7E trapezoid (timeout), no HDR/overdrive/aspect/OSD-timeout/gamma controls.
+Unsupported/broken: `0xC0` usage time (returns unsupported frame reusing stale buffer), `0x7E` trapezoid (firmware hardcodes length `0x89` instead of `0x88`, leaving stale payload), no HDR/overdrive/aspect/OSD-timeout/gamma controls.
 
 ## Interpretation
 
 - Strongly consistent with a stock generic Realtek RTD2556 / RTD2555-class scaler firmware.
-- Exact scaler part, SPI flash and panel model still require opening the unit (or a successful ISP read).
+- SPI flash is identified via ISP as Puya `P25Q40`-class (512 KiB, JEDEC `85 60 13`, `SR1=0xFC`); exact scaler part marking and panel model still require opening the unit.
 - Touch controller is not on USB in the current HDMI-only hookup; plug in the touch USB cable / full-feature USB-C connection to inspect it.
 
 ## Next steps
 
 1. Host-side custom OSD overlay using DDC/CI for real controls (safe, reversible). **Done:** see `README.md` — RikOSD provides the CLI, GTK4 controller app, GTK3 OSD daemon, and packaging/install scripts in this repository.
-2. Firmware route: identify scaler + SPI flash + panel; full backup before any write. Community RTD tools target RTD2556/JG2555TB, with a Windows-only HDMI GFX-I2C ISP path on NVIDIA GPUs (`Dizi0/RTD-Firmwares`, `roufsweb/portable-display`). Treat ISP-over-HDMI as unverified on this exact unit until identified/backed up. Research notes, access paths, backup procedure and teardown checklist: [`docs/firmware.md`](docs/firmware.md) (research only; RikOSD does not implement ISP/flash tools).
+2. Firmware route: **read-only double backup + offline map complete (zero writes).** Confirmed Puya `P25Q40`-class 512 KiB SPI flash (JEDEC `85 60 13`, `SR1=0xFC`) over HDMI ISP `0x4A`; dumps stay outside git (`~/rikosd-dumps/`). Full memory map, DDC/CI disassembly, OSD assets, and prior-art comparison: [`docs/firmware-map.md`](docs/firmware-map.md) and [`docs/firmware.md`](docs/firmware.md). Physical teardown is still useful to confirm exact scaler IC marking, panel model, and button/touch board.
 3. Temporary I2C permissions (`chmod a+rw /dev/i2c-8 /dev/i2c-9`) reset on reboot; install a udev rule / i2c group for persistence with `sudo scripts/install-udev.sh`.

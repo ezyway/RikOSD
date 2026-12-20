@@ -71,6 +71,8 @@ Full details: [Installation guide](docs/installation.md).
 | [Configuration](docs/configuration.md) | `config.toml` keys, environment variables, runtime files |
 | [Hardware notes](docs/hardware.md) | Tested hardware, verified VCP controls, limitations, firmware phase |
 | [Firmware research](docs/firmware.md) | RTD2556/RTD2556T ISP paths, flash backup prep, teardown checklist |
+| [Firmware memory map](docs/firmware-map.md) | Mapped 512 KiB `RTK 0x1920` banks, VCP tables, OSD assets, prior art (no dumps) |
+| [Firmware tooling](tools/firmware/README.md) | Offline 8051/VLC/dump tools, delta patcher, guarded ISP scripts (no dumps) |
 | [Development](docs/development.md) | Testing, project layout, contributing |
 
 ## Safety and license
