@@ -1,14 +1,13 @@
 # Firmware research and backup prep
 
-> **Status (2026-12-23): backup, mapping, `fix_7e`, hacker OSD palette, and centered hacker boot logo hook all live-verified.**
+> **Status (2026-12-23): backup, mapping, `fix_7e`, Linear/GitHub Dark OSD palette, caps/EDID upgrades, OSD polish, stock OSD restored, and 16-frame Bank 5 delta-span boot animation all live-verified.**
 > A byte-identical double-read 512 KiB SPI flash backup (`P25Q40`-class, JEDEC
 > `85 60 13`, `SR1=0xFC`, `WP#` GPIO `0xFE1D`) was taken over HDMI ISP slave
 > `0x4A` and is stored **outside git** in `~/rikosd-dumps/` (with an off-device
-> copy). Four reversible delta patches (`fix_7e`, `osd_palette_hacker`,
-> `bootlogo_hacker`, and centered `bootlogo_hook`) have been written, verified,
-> and protection-restored (`SR1=0xFC`, `WP=0x00`); details live in
-> [Firmware memory map](firmware-map.md). RikOSD itself uses standard DDC/CI
-> only.
+> copy). All live reversible patches are verified and protection-restored
+> (`SR1=0xFC`, `WP=0x00`); the full table and `RikOS`/Bank 6 lessons learned
+> live in [Firmware memory map](firmware-map.md). RikOSD itself uses standard
+> DDC/CI only.
 
 ## What is known and unknown
 

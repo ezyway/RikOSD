@@ -1,6 +1,6 @@
 # Firmware Memory Map & Prior Art (`RTK 0x1920`)
 
-> **Status (2026-12-23): backup, offline map, `fix_7e`, hacker OSD palette, caps/EDID upgrades, OSD polish, and 4-frame animated gliding hacker boot logo all live-verified.**
+> **Status (2026-12-23): backup, offline map, `fix_7e`, Linear/GitHub Dark OSD palette, caps/EDID upgrades, OSD polish, stock OSD restored, and 16-frame full-color `24×7` Bank 5 delta-span boot animation all live-verified.**
 >
 > No firmware image, OEM bitmap/logo asset, or vendor binary is stored in this
 > repository. All offsets below were measured offline from a verified double-read
@@ -261,7 +261,10 @@ backups stay strictly outside git in `~/rikosd-dumps/`):
 | `caps_expose_hidden` | `0x33000` | `0x33522` & `0x33626` (exact `259 B`): `60(01 03 04 0F 10 11 12)` → `60(0F 10 11) 62 6C 6E 70` | `VERIFY PASS`; `rikosd caps` now declares **32 VCPs** (Volume + RGB black levels no longer undeclared) |
 | `edid_identity` | `0x22000` | `0x225D8`: name `RikHack 15.6`, serial text `RIKHACK-1920`, binary serial `0x00001920`, base checksum `0x7B` | `VERIFY PASS`; `rikosd --json info` reports `valid: True`, `product_name: 'RikHack 15.6'`, `serial_text: 'RIKHACK-1920'` |
 | `osd_polish` | `0x12000`, `0x44000` | Title-case `SHARPNESS`/`CLOCK`/`PHASE` (equal length); blank leftover `MEDION` tiles `0..79` in unused Bank 4 blob #6 (`0x4432B`, crosshair/battery `80..223` untouched) | `VERIFY PASS`; visually confirmed |
-| `bootlogo_anim` | `0x5B000`, `0x0F000` | Bank 5 empty sector `0x5B000` (`96 B` VLC loader clearing `E33F:E340=0` + 4 full 80-tile VLC frames = `3,423 B`) + Bank 0 `0:FF00` (`207 B`) playing `>H_` → `>HA_` → `>HAC_` → `>HACK / RTK::0x1920` (`350 ms` each, `1.8 s` hold, dead-center `H=50%, V=50%`) | `VERIFY PASS`; dual-bank `emu8051.py` passed and visually confirmed live |
+| `bootlogo_anim` | `0x5B000`, `0x0F000` | Initial 4-frame gliding Hacker Emblem animation (`3,423 B` in Bank 5 + `207 B` in Bank 0 `0:FF00`, superseded by `bootlogo_epic` below) | `VERIFY PASS`; visually confirmed live |
+| `osd_palette_linear` | `0x54000` | `0x54060`–`0x540BF` (`96 B`): Linear/GitHub Dark 16-color palette (`#0D1117` obsidian, `#161B22` card, `#00E5A3` emerald-mint, `#38BDF8` sky-cyan, `#FF5C77` coral, `#F0F6FC` white) — supersedes `osd_palette_hacker` | `VERIFY PASS`; live on stock OSD + boot animation |
+| `bootlogo_epic` | `0x0F000`, `0x5B000`–`0x5F000` | **16-frame, full-color `24×7` (`288×126 px`, `168` tiles) delta-span VLC boot animation** in Bank 5 (`18,525 B` / `19,968 B`, ~93% of `0x5B000`–`0x5FFFF`): Bank 5 loader/attr/delay helpers (`5:B000`/`5:B060`/`5:B070`), 8-byte stride frame table (`5:B090`), 168-byte per-tile color map (`5:B120`), 16 delta-span VLC frames (`5:B1D0`–`5:FA2C`) played via `0:FF00` (`211 B`). CRT wake-up beam → matrix hex rain → 4-phase Conway Glider → `RikHack 15.6"` type-in → `>HACK` / `RTK::0x1920` badges → `10%→100%` bar → pulsing reticle hold (`~4.18 s` total, dead-center) | `VERIFY PASS`; emulated end-to-end and visually confirmed live |
+| Stock OSD restore | `0x3E000`, `0x3F000`, `0x4A000`, `0x4F000` | Reverted custom menu hooks (`3:E5FA`, `4:AF47`) and tiny Bank 3/4 caves (`3:FF00`, `4:FF00`) back to stock after the Bank 6 `RikOS` experiment below | `VERIFY PASS`; stock OSD menu & DDC/CI healthy |
 
 Initial gate checks confirmed `JEDEC ID 85 60 13`, `SR1=0xFC`,
 `WP GPIO 0xFE1D = 0x00`, and a zero-erase `unprotect-test` round-trip
@@ -279,7 +282,43 @@ and `WP=0x00`, and `./bin/rikosd status` + `0x7E` remained healthy throughout.
 - `0:0D8A` (`R3=0x1E, R5=1, R7=4`) + `0:D326`/`0:DF3B` (`R7=1, R5=0, R2=0, R3=H%, E336:E337=V%`) + `0:0598` (`R7=0x20`) + `0:0D90` (OSD enable).
 - `0:03D6` (`4:FA6E`): millisecond delay (`R6:R7` ms, Timer 2 `TR2`).
 - Unused XRAM scratch verified across banks 0–5: `0xE7E0`–`0xE7FF` (cleared to `0x00` on reset at `0x1D9B`).
-- Bank 0 free space cave used: `0x0FF00`–`0x0FFAA` (`171 B` used, `85 B` left until `0x0FFFF`).
+- Bank 0 free space cave used: `0x0FF00`–`0x0FFD2` (`211 B` used, `45 B` left until `0x0FFFF`).
+
+### Key findings from the `RikOS` Bank 6 custom-menu experiment (2026-12-23)
+
+We prototyped a custom `28×11` menu in Bank 6 (`0x60000`–`0x64FFF`, using the
+unused `0:022C` → `0:1A60` stub) hooked from `4:AF47` (Menu button) and
+`3:E5FA` (open-OSD button router), then restored the stock OSD cleanly. The
+following reverse-engineered facts remain valuable for any future OSD work:
+
+- **Bank 6 code execution (`0:022C` / `0:1A60` → `XRAM[0xFFFF]=6`) did not run
+  on live hardware:** even a minimal 13-byte probe at `6:3000` bouncing
+  straight to `0:0CFA` (Stock Menu) failed to open the menu. Stock firmware
+  has **0 callers** of `0:022C` across Banks 0–5. Place custom executable code
+  in **Bank 5** instead (`0:021A` → `0:1A50`, proven live by `bootlogo_epic`).
+- **`0:0A96` (`0:FC1F`) clears `E6B3:E6B4` to `0x0000`:** its very first call
+  is `LCALL 0xD30A`, which zeroes the active menu ID. Any custom menu opener
+  must write `E6B3:E6B4` **after** calling `0:0A96`, or `4:7EE8` routes every
+  subsequent button press to the no-OSD hotkey handler `0:0ACC` (`3:63F3`).
+- **Stock Menu handoff contract (`4:AF3D`–`4:AF47`):** set
+  `XRAM[0xE6B3:0xE6B4] = 0x0001`, call `LCALL 0x0CE8`, then `LJMP 0x0CFA`.
+- **Brightness & Contrast are stored scaled, not `0..100%`:**
+  - Brightness: `XRAM[0xE512:0xE513]` (`0x1E..0xFF`, center `0x8E`). Forward
+    `0:0A6C` (`5:6E5B` sets `E359:E35A`, `R2:R3`, `R4:R5`); inverse `0:0C34`
+    (reads `E35A:E35B`!); apply via `5:6E7F` + `5:8398`.
+  - Contrast: `XRAM[0xE55D:0xE55E]` (`0x4E..0xB2`, center `0x80`). Forward
+    `0:0A6C` (`5:6E6D`); inverse `0:0C34` (`E35A:E35B=0x0080`); apply via
+    `5:59E7`.
+  - Volume (`0xE523`, `0..100`, apply `5:9FE1`) and Sharpness (`0xE51C & 7`,
+    `0..4`, apply `5:466F`) are already unscaled.
+- **VLC font RAM capacity & delta-span updates:** stock `blob4` loads **252
+  tiles** into `E6CF:E6D0`, and `5:758B` (`0:0E14`) multiplies `E33F:E340` by
+  `9` words (`1` tile) so frames can update only their changed contiguous tile
+  span `[start_tile..end_tile]`. This is how `bootlogo_epic` fits **16
+  full-resolution `24×7` frames** inside `18.5 KiB` of Bank 5.
+- **Dead Bank 6 data note:** harmless residual bytes from the abandoned
+  experiment remain in `0x60000`–`0x64FFF` (completely unreferenced now that
+  `0x3E000`, `0x3F000`, `0x4A000`, and `0x4F000` are back to stock).
 
 ## Before any future write is considered
 
@@ -287,10 +326,12 @@ and `WP=0x00`, and `./bin/rikosd status` + `0x7E` remained healthy throughout.
 2. **Done (offline + live):** `WP#` GPIO = **`0xFE1D`**, `P25Q40` descriptor at
    `1:86C8`, FlashDB CRC-8 `crc8(rec[0:15], poly=0x07, init=0x00) & 0x7F`
    (319/319 records), palette loader (`5:A5E7`), and all 7 Bank 4 VLC loaders.
-3. **Done (live verified):** `fix_7e`, `osd_palette_hacker`, `bootlogo_hacker`,
-   and centered `bootlogo_hook` are all flashed, verified, and reversible via
-   their sector pairs in `~/rikosd-dumps/`.
-4. **Next ideas:** Expose undeclared VCPs (`0x62`/`0x6C`/`0x6E`/`0x70`) in the
-   MCCS capabilities strings (`0x33522`/`0x33626`), customize Bank 1 menu labels,
-   swap out unused OEM blob #6 (`0x4432B`), or explore **Track C** (custom
-   code/OSD apps in empty **Bank 6**, `64 KiB` free).
+3. **Done (live verified):** `fix_7e`, `osd_palette_linear`,
+   `caps_expose_hidden`, `edid_identity`, `osd_polish`, `bootlogo_hacker`, and
+   the 16-frame `bootlogo_epic` Bank 5 animation are all flashed, verified, and
+   reversible via their sector pairs in `~/rikosd-dumps/`. Stock OSD hooks are
+   cleanly restored.
+4. **Next ideas:** Customize Bank 1 menu labels, swap Bank 4 `blob7` rounded
+   corners/sliders on stock OSD (no custom code hooks), or build a compact
+   custom menu in **Bank 5** (not Bank 6) using the verified `0:0A96`/`0:0C34`/
+   `4:AF3D` contracts above.

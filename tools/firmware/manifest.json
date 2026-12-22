@@ -70,6 +70,14 @@
         "bootlogo_anim_b0"
       ],
       "description": "4-frame gliding Hacker Emblem animation (>H_ -> >HA_ -> >HAC_ -> >HACK / RTK::0x1920) stored in empty Bank 5 sector 0x5B000 (loader + 4 VLC frames) and played dead-center from Bank 0 0:FF00."
+    },
+    {
+      "id": "osd_palette_linear",
+      "default": false,
+      "groups": [
+        "osd_palette_linear_tbl"
+      ],
+      "description": "Recolor Bank 5 OSD palettes (0x54060 & 0x54090, 96 B) to a Linear/GitHub Dark 16-color theme (#0D1117 obsidian, #161B22 card surface, #00E5A3 emerald-mint, #38BDF8 sky-cyan, #FF5C77 coral, #F0F6FC white). Live on hardware."
     }
   ],
   "group_order": [
@@ -82,7 +90,8 @@
     "osd_polish_text",
     "osd_polish_blob6",
     "bootlogo_anim_b5",
-    "bootlogo_anim_b0"
+    "bootlogo_anim_b0",
+    "osd_palette_linear_tbl"
   ],
   "groups": {
     "vcp_7e_len": [
@@ -201,6 +210,15 @@
         "sha256_old": "30b191ba1f70d5b822af165f80b302bc1a895e8a207d82b0f05b26aadebce7d0",
         "new": "90e7fee0b45a0690e33102d8a1745af090e7fdeff012fc1f7b107d057f10120d7812d0e47f08120d7e90e518e0ff120d307f01120be07f0090b00012021ae490e7faf0a3f0a3f012d1d590e7fce0fb04f090e7fbe0fd90e7fae0ff12fce090e7fbe004b4100ce4f090e7fae004b405058006f080d2f080cf7b1e7d017f04120d8a12d3267432f0fb7a00e4fd7f0112df3b7f20120598120d9090e7f97401f07e017f5e1203d690e7f9e0ff90b00012021a90e7f9e004f0b404e57e077f081203d612fc1f90e7fde0ff90e33102d8a1",
         "note": "Bank 0 0:FF00 (207 B): plays Bank 5 frames 0->1->2->3 (350 ms each, hold 1.8 s) dead-center"
+      }
+    ],
+    "osd_palette_linear_tbl": [
+      {
+        "offset": 344160,
+        "length": 96,
+        "sha256_old": "bc61b6af16649901838908bbb55e1c454c9d3682f528e9e5e0ce3af0103dc893",
+        "new": "0d1117f0f6fcff5c7710b98138bdf810b981161b227ee7c821262df0f6fcf0f6fcf0f6fcf0f6fcf0f6fcff5c7710b9810d1117f0f6fcff5c7710b98100e5a338bdf8161b227ee7c88b949eff5c7730363d6e7681ff5c7710b98100e5a338bdf8",
+        "note": "Bank 5 0x4060-0x40BF: Linear/GitHub Dark palette (#0D1117, #161B22, #00E5A3, #38BDF8)"
       }
     ]
   }
