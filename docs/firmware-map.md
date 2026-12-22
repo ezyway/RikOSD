@@ -186,13 +186,15 @@ end marker reached). **Bitmaps/PNGs are kept strictly outside this repo.**
 
 - OSD hardware register handlers (`XRAM 0x3A00`–`0x3A41`) live in
   `0x56D2A`–`0x5AE33`, including VLC control register `0x3A17` writes at
-  `0x5760C` and `0x5764B`.
-- RGB palette tables appear at `0x54060`–`0x540BF` (`0x54060`: black, white,
-  red, green, blue, orange, slate...; `0x54090`: black, white, red, green,
-  cyan-blue, yellow, navy, sky, grays). Indirectly referenced — verify loader
-  before editing.
-- VCP lookup tables sit right after: `0x540C8` (`0x14` color preset map) and
-  `0x540CF` (`0xCC` language map).
+  `0x5760C` and `0x5764B` and palette register `0x3A0B` writes around `0x57160`.
+- RGB palette tables at `0x54060`–`0x540BF` (two 48-byte `16 × RGB` blocks)
+  are loaded by **`5:A5E7`** (`R7 == 0` → `FF 40 60`, `R7 == 1` → `FF 40 90`,
+  via `5:8BF1`).
+- Bank 4 VLC blob loaders were located at `4:BDFA` (`0x42166`), `4:BE0D`
+  (`0x42650`), `4:F787` (`0x42AB6`), `4:BE4C` (`0x4349B`), `4:BDE5`
+  (`0x43D6D`), `4:BDDC` (`0x4432B`), and `4:BDD1` (`0x44C26`).
+- VCP lookup tables sit right after the palettes: `0x540C8` (`0x14` color
+  preset map) and `0x540CF` (`0xCC` language map).
 
 ## Bank 1 internal flash driver & Bank 7 data
 
@@ -200,16 +202,28 @@ end marker reached). **Bitmaps/PNGs are kept strictly outside this repo.**
   (`COMMON_INST_EN`) hits cluster at `0x1BFC0`, `0x1E2C7`–`0x1E6FC`,
   `0x1F4D0`, and `0x1F892`–`0x1FB94`, with `0xFF6F` (`PROGRAM_INSTRUCTION`) at
   `0x1F4B2` and `0xFFEE` (`MCU_CLK_CTRL`) in Bank 0 at `0x0FBC7`, `0x0FD8A`,
-  `0x0FED4`. **WP# GPIO pin is not yet confirmed for this board** — do not
-  assume `FE02` (PCB800869) or `1036`/`FE26` (RTD2795) without tracing Bank 1's
-  exact unprotect routine first.
+  `0x0FED4`.
+- **Confirmed WP# GPIO pin = `0xFE1D` (active-low):** boot init (`0:F6E8`,
+  `0:F72A`) writes `0x00` to `0xFE1D`. Every status-register write in Bank 1
+  (`1:FB7C`, `1:FBED`, `1:FCE5`, `1:FD1A`, `1:FD4E`, `1:FD7F`, `1:FDAC`)
+  calls **`1:E335`** (`0xFE1D = 0x01`, release WP#), sends `WRSR` (`0x68`/`0x88`
+  for 1-byte or `0x70`/`0x90` for 2-byte), then calls **`1:E2F9`**
+  (`0xFE1D = 0x00`, re-assert WP#).
+- **Puya `P25Q40` flash descriptor entry (`1:86C8`, table base `1:83D4`,
+  index 54, stride 14):** `00 9F 85 60 13 90 85 12 00 06 04 20 02 FC`
+  (JEDEC `85 60 13`, REMS `85 12`, `WREN 0x06`, `WRDI 0x04`, erase `0x20`,
+  page program `0x02`, default protected `SR1 = 0xFC`).
 - **Gamma/color LUTs (Bank 7):** `0x70000`–`0x7252B` (`9,516 B`), monotonic
   RGB LUT curves.
 - **FlashDB / NVRAM (Bank 7):** `0x7B000`–`0x7C3FF` (`5,120 B`, **320 packed
-  16-byte records**, zero blank slots; record IDs `0x02`×14, `0x04`×116,
-  `0x05`×36, `0x06`×105, `0x07`×16, `0x0C`×12, `0x13`×20, `0x86`×1). Trailing
-  byte `rec[15]` is a per-record checksum (formula still to verify against the
-  FlashDB writer in Bank 1 before any NVRAM edit).
+  16-byte slots**: 319 active data records + 1 end-of-sector marker at
+  `0x7BFF0`; record IDs `0x02`×14, `0x04`×116, `0x05`×36, `0x06`×105,
+  `0x07`×16, `0x0C`×12, `0x13`×20, `0x86`×1).
+- **Confirmed FlashDB checksum (319/319 records):**
+  `rec[15] = crc8(rec[0:15], poly=0x07, init=0x00) & 0x7F` (MSB-first
+  standard CRC-8-ATM/SMBUS masked to 7 bits; bit 7 is reserved/clear on valid
+  records). Slot 255 (`0x7BFF0`) is the sector boundary header
+  (`86 31 FF…FF 07 00 00 00 01`), matching `0x7CFF0` (`…0E 00 00 00 02`).
 - **Tail marker (Bank 7):** `0x7CFF0`–`0x7CFFF` (`86 31 FF…FF 0E 00 00 00 02`).
 
 ## Open-source prior art & reuse strategy
@@ -234,15 +248,17 @@ RTD2556 / RTD2795 hardware and solve adjacent parts of the problem:
 
 ## Before any future write is considered
 
-1. Copy `~/rikosd-dumps/` off-device (second physical drive / encrypted backup).
-2. Disassemble Bank 1's `0x1BFC0`–`0x1FB94` SPI flash helpers to identify the
-   exact **WP# GPIO pin** and **FlashDB checksum** on this board.
-3. Verify which `0x54060`/`0x54090` palette loader runs on OSD init and trace
-   the Bank 4 VLC blob pointer table if planning icon/logo edits.
-4. Build a RikOSD-native, **delta-manifest** patcher (inspired by MIT
-   `patapovich/pcb800869-rtd2556vd`: dry-run by default, JEDEC `85 60 13` gate,
-   `ORIG` SHA-256 check, 20 ms NVIDIA yield, automatic rollback, restore `SR1` +
-   WP#, never commit vendor binaries) and test new 8051 code in an emulator first.
-5. Start with the smallest reversible single-sector edit (for example, Bank 5
-   `0x55208` `0x7E` length typo `0x89 → 0x88`, or a text/palette tweak) before
-   attempting custom internal OSD code in Bank 6 (`64 KiB` free).
+1. **Done (local), pending off-device copy:** Copy `~/rikosd-dumps/` to a
+   second physical drive or encrypted off-device backup.
+2. **Done:** Bank 1 SPI flash driver traced — confirmed **`WP#` GPIO =
+   `0xFE1D`** (active-low: `0x00` protected, `0x01` writable), `P25Q40` table
+   entry at `1:86C8`, and Bank 7 FlashDB checksum
+   `crc8(rec[0:15], poly=0x07, init=0x00) & 0x7F` (319/319 active records).
+3. **Done:** Palette loader (`5:A5E7`) and all 7 Bank 4 VLC blob loaders
+   located.
+4. **Done (offline):** Delta manifest `tools/firmware/manifest.json` created
+   for the single-byte `0x7E` fix (`0x5520C`: `0x89 → 0x88`) and validated
+   offline against `rtd_patcher.py` and `rtd_isp_write.py` dry-run.
+5. **Next (requires off-device backup + explicit go-ahead):** Run the
+   live read-only status/unprotect check, then flash the single-sector `fix_7e`
+   patch with `--wp-gpio 0xFE1D` and verify `./bin/rikosd get 0x7e`.

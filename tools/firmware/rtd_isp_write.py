@@ -206,6 +206,8 @@ def validate_pairs(args: argparse.Namespace) -> list[tuple[int, bytes, bytes]]:
 
 def check_write_safety(args: argparse.Namespace) -> int | None:
     """Validate mandatory safety gates before any mutating command. Returns wp_addr or None."""
+    if args.cmd == "status":
+        return int(args.wp_gpio, 0) if args.wp_gpio else None
     if not args.write:
         return None
     if args.cmd in ("unprotect-test", "patch", "patch-set"):

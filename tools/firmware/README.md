@@ -42,10 +42,11 @@ python3 tools/firmware/rtd_patcher.py --manifest /path/to/manifest.json check ~/
 
 1. **Dry-run by default:** `unprotect-test`, `patch`, and `patch-set` refuse
    to touch hardware unless `--write` is passed.
-2. **No assumed WP# GPIO pin:** PCB800869 uses `FE02` and RTD2795 uses
-   `1036`/`FE26`. Until Bank 1's flash driver (`0x1BFC0`–`0x1FB94`) is traced
-   on this board, mutating commands require explicit `--wp-gpio 0xFExx` (or
-   `--no-wp-gpio`).
+2. **Confirmed WP# GPIO pin required explicitly:** PCB800869 uses `FE02` and
+   RTD2795 uses `1036`/`FE26`; Bank 1 disassembly (`1:E335` / `1:E2F9`)
+   confirms **`0xFE1D`** (active-low: `0x00` protected, `0x01` writable) on
+   `RTK 0x1920`. Mutating commands still require explicit
+   `--wp-gpio 0xFE1D` (or `--no-wp-gpio`).
 3. **No blind `0x35` (SR2) reads:** some SPI chips interpret `0x35` as quad-I/O
    mode and go dark until power-cycled. Pass `--sr2` only after verifying the
    exact flash datasheet.

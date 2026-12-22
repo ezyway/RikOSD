@@ -1,0 +1,24 @@
+{
+  "board": "Riitek RTK 0x1920 (RTD2556-class, Puya P25Q40 512 KiB, JEDEC 85 60 13, WP# 0xFE1D)",
+  "image_size": 524288,
+  "features": [
+    {
+      "id": "fix_7e",
+      "default": true,
+      "groups": ["vcp_7e_len"],
+      "description": "Fix VCP 0x7E (Trapezoid) Get reply length typo in Bank 5 (0x5520C: 0x89 -> 0x88) so the checksum aligns with the 8-byte DDC/CI frame."
+    }
+  ],
+  "group_order": ["vcp_7e_len"],
+  "groups": {
+    "vcp_7e_len": [
+      {
+        "offset": 348684,
+        "length": 1,
+        "sha256_old": "e9b0c031f0493d3fd6b0b668260c79e7efe734bfd4b4115f9d82bc3be609c294",
+        "new": "88",
+        "note": "Bank 5 0x520B (MOV A, #89h -> #88h): fix off-by-one XRAM[0xE4A1] length byte"
+      }
+    ]
+  }
+}
