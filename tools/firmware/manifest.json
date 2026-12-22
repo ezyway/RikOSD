@@ -5,11 +5,45 @@
     {
       "id": "fix_7e",
       "default": true,
-      "groups": ["vcp_7e_len"],
+      "groups": [
+        "vcp_7e_len"
+      ],
       "description": "Fix VCP 0x7E (Trapezoid) Get reply length typo in Bank 5 (0x5520C: 0x89 -> 0x88) so the checksum aligns with the 8-byte DDC/CI frame."
+    },
+    {
+      "id": "osd_palette_hacker",
+      "default": false,
+      "groups": [
+        "osd_palette_hacker_tbl"
+      ],
+      "description": "Recolor Bank 5 OSD palettes (0x54060 & 0x54090, 96 B) to a luminance-matched hacker terminal green theme (Matrix green #00FF41, mint #D8FFE0/#88D49C, cyan #00E5FF, dark terminal green #0A381C)."
+    },
+    {
+      "id": "bootlogo_hacker",
+      "default": false,
+      "groups": [
+        "bootlogo_hacker_vlc"
+      ],
+      "description": "Replace Bank 4 VLC blob #1 (0x42166, 1258 B slot) with a CC0 Hacker Emblem Glider + >HACK / RTK::0x1920 1-bpp logo (933 B VLC, 0xFF-padded). Note: unreferenced by stock boot code."
+    },
+    {
+      "id": "bootlogo_hook",
+      "default": false,
+      "requires": [
+        "bootlogo_hacker"
+      ],
+      "groups": [
+        "bootlogo_hook_code"
+      ],
+      "description": "Hook Bank 0 popup entry (0:D89E -> 0:FF00, 171 B) to show the 80-tile Bank 4 hacker logo dead-center once per power-on (~2.2 s, Matrix green #00FF41 on black), then resume normal HDMI popup."
     }
   ],
-  "group_order": ["vcp_7e_len"],
+  "group_order": [
+    "vcp_7e_len",
+    "osd_palette_hacker_tbl",
+    "bootlogo_hacker_vlc",
+    "bootlogo_hook_code"
+  ],
   "groups": {
     "vcp_7e_len": [
       {
@@ -18,6 +52,40 @@
         "sha256_old": "e9b0c031f0493d3fd6b0b668260c79e7efe734bfd4b4115f9d82bc3be609c294",
         "new": "88",
         "note": "Bank 5 0x520B (MOV A, #89h -> #88h): fix off-by-one XRAM[0xE4A1] length byte"
+      }
+    ],
+    "osd_palette_hacker_tbl": [
+      {
+        "offset": 344160,
+        "length": 96,
+        "sha256_old": "bc61b6af16649901838908bbb55e1c454c9d3682f528e9e5e0ce3af0103dc893",
+        "new": "000000d8ffe0ff2a5500ff4100e5ff00ff410b3d1a7dffa008160cd8ffe0d8ffe0d8ffe0d8ffe0d8ffe0ff2a5500ff41000000d8ffe0ff2a5500ff4100ff4100e5ff0a381c7dffa088d49cff2a552d6e424ba868ff2a5500ff4100ff4100e5ff",
+        "note": "Bank 5 0x4060-0x40BF: Pal0 (48 B) + active Pal1 (48 B) hacker green theme"
+      }
+    ],
+    "bootlogo_hacker_vlc": [
+      {
+        "offset": 270694,
+        "length": 1258,
+        "sha256_old": "28b5cb59b259bf165517f056eccc755aa50324a62b855e0cab845f617cb9abb2",
+        "new": "0f82e1c3976b4d5a039b000024211bf686bd616fd81b360000a94a0200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000406241ac000000000010c2aa92ac2ad6aa62ad2ad6aa62ad2ad686bd61830d0000000025a4a00aaaa00aaaa00a8a9012d21599aea2bb8aeeeba2bb2ebaabe8aea2894c5764f448aafb30ddc9a43bc97427a9ee93d10d46a247422a411554411554411554211252097aa01bbaa11bbaa11bbac1400f000000e02e7c4e86dbba610100006660066620535492a8999c020060600666608698599299b518000086fbece1bee766eeb999b9ef3273a72afb0000900cf73e392b65dda770df70df70df0000d867adb5f77dafb5bf93b576f65e2b99592b3b596b0000c01ea80200000000000000000000000000000000ab8ab5aa58140b0000000000000000000080822aa8822aa8822a28424a481d5457d15d457715dd557457d15d451399aec8745569ddd00dddd00dddd00d46a24752dd8753aa64a62a49ae2b99d49553531554211252c92955d00dddd00dddd00ddd60a007ba9ddcb86bb8c1070080040801cc54988119000090084402cc39cc9cc3cc7d33000024029100d93bc9dabb6aad99aa05004022100950cbb92b39ebec7b42000048042201f67dafb5f7396bedbdd65a1b00804420120055b037cc000020118804000000008044201200000000005202250100000000000000000000002816c55a55ac55955057c25509579d5005450800005d35d37d5d49775d93eeaa9aee2a9ac8000030ddc9a43bc97427a9ee93d10d4602004066aa92e4ba92495d393555411522010000ddd00dddd00ddd60000000acc0ba2ed69a8bb5ae97b5ea62010000e471d8cf53b5f77dabbd9fa7ecfd3cbb360000001eb01fabaa6ae1b3adaaf32c00000081755d58ef75ce5ad7c592eb1c0000000e1c5e86eb9ae1aa7d8eb3060000e06c9be779f67e9ee7d9fbf1ccdee7ec9d0d0000a0e2e67b5d6a5fefb57cd7753d67ed5cd90000000014a8822a00000000000000000000000000001c70e01c38c55a55ac55c55a55ac55c55a9558ab08010000000020255012000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000092ac1500000e9c03e7c039700e9c900400807fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "note": "Bank 4 0x2166-0x264F: VLC hacker glider logo (933 B + 325 B 0xFF pad)"
+      }
+    ],
+    "bootlogo_hook_code": [
+      {
+        "offset": 55454,
+        "length": 3,
+        "sha256_old": "fe518f654e6a9b91e189c6dca8c6f5d5f9cacfcb6ec420953c5678a6d8138924",
+        "new": "02ff00",
+        "note": "Bank 0 0:D89E: LJMP 0xFF00 (replaces MOV DPTR,#E331h)"
+      },
+      {
+        "offset": 65280,
+        "length": 171,
+        "sha256_old": "64de9f957074c0972bddae1b22edfd5c227d077f95f7fc1cd035b5e55c9b238d",
+        "new": "90e7fee0b45a0690e33102d8a1745af090e7fdeff012fc1f7b107d057f10120d7812d0e47f08120d7e90e518e0ff120d307f01120be07f02120d84e490e7faf0a3f0a3f012d1d590e7fce0fb04f090e7fbe0fd90e7fae0ff12fce090e7fbe004b4100ce4f090e7fae004b405058006f080d2f080cf7b1e7d017f04120d8a12d3267432f0fb7a00e4fd7f0112df3b7f20120598120d907e087f981203d612fc1f90e7fde0ff90e33102d8a1",
+        "note": "Bank 0 0:FF00 (171 B): once-per-boot centered (50%,50%) 16x5 hacker glider logo"
       }
     ]
   }

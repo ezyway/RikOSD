@@ -1,13 +1,12 @@
 # Firmware Memory Map & Prior Art (`RTK 0x1920`)
 
-> **Status (2026-12-23): read-only backup, offline mapping, and first live reversible patch (`fix_7e`) verified.**
+> **Status (2026-12-23): backup, offline map, `fix_7e`, hacker OSD palette, and dead-center hacker boot logo hook all live-verified.**
 >
 > No firmware image, OEM bitmap/logo asset, or vendor binary is stored in this
 > repository. All offsets below were measured offline from a verified double-read
-> backup stored outside git (`~/rikosd-dumps/`). An off-device backup copy exists,
-> `WP#` GPIO `0xFE1D` is confirmed both offline and live, and the single-byte
-> `fix_7e` patch (`0x5520C: 0x89 → 0x88`) has been written, verified, and
-> protection-restored (`SR1=0xFC`, `WP=0x00`).
+> backup stored outside git (`~/rikosd-dumps/`, with an off-device copy). Every
+> live write verified `ORIG`, passed 4 KiB read-back (`VERIFY PASS`), and
+> restored protection (`SR1=0xFC`, `WP=0x00`).
 
 ## Backup & hardware facts
 
@@ -247,39 +246,47 @@ RTD2556 / RTD2795 hardware and solve adjacent parts of the problem:
 | [`madmalkav/RTD2556-Display-DB`](https://github.com/madmalkav/RTD2556-Display-DB) | Check repo | Community DB | Confirms `P25Q40SH` (512 KiB) is used in other portable monitors (e.g. ZSUS PM10.5A / RTD2555T). |
 | [`prsyahmi/rtd_2556`](https://github.com/prsyahmi/rtd_2556), [`public-radiation/RTD2556`](https://github.com/public-radiation/RTD2556) | Various | Board-specific dumps | Unrelated panel firmware dumps; useful only as cross-checks, never to flash onto `RTK 0x1920`. |
 
-## Live write verification (`fix_7e`, 2026-12-23)
+## Live write verification (2026-12-23)
 
-First live flash write performed using `tools/firmware/rtd_isp_write.py` with
-`tools/firmware/manifest.json` (`fix_7e` feature, sector `0x55000`, delta built
-outside git in `~/rikosd-dumps/patch-fix7e/`):
+All live writes used `tools/firmware/rtd_isp_write.py` with delta manifest
+`tools/firmware/manifest.json` and `--wp-gpio 0xFE1D` (sector pairs and revert
+backups stay strictly outside git in `~/rikosd-dumps/`):
 
-1. `status --wp-gpio 0xFE1D`: confirmed `JEDEC ID 85 60 13`, `SR1=0xFC`,
-   `WP GPIO 0xFE1D = 0x00` (active-low protected).
-2. `unprotect-test --write --wp-gpio 0xFE1D`: cleared `SR1 → 0x00`, restored
-   `SR1=0xFC (OK)` and `WP=0x00` cleanly with zero erases.
-3. `patch-set ... --write --wp-gpio 0xFE1D`: changed 1 byte (`0x5520C`:
-   `0x89 → 0x88`, `MOV A,#89h` → `MOV A,#88h`), passed full 4 KiB read-back
-   verification (`VERIFY PASS`), restored `SR1=0xFC (OK)` and `WP=0x00`, and
-   soft-reset via `0xEE <- 0x02`.
-4. Live DDC/CI check (`./bin/rikosd get 0x7e`):
-   - **Before:** `6e 89 02 00 7e 5c 65 72 28 32 b4 32` (`bad response checksum (expected 0x2E, got 0x32)`)
-   - **After:** `6e 88 02 00 7e 00 00 00 00 09 c3` (valid checksum, `error: null`)
-5. `./bin/rikosd info` and `./bin/rikosd status` verified all standard controls
-   healthy. Revert pair remains outside git (`--revert --write --wp-gpio 0xFE1D`).
+| Feature | Sector(s) | Change | Verification |
+|---|---|---|---|
+| `fix_7e` | `0x55000` | `0x5520C`: `0x89 → 0x88` (`MOV A,#89h` → `#88h`) | `VERIFY PASS`; `rikosd get 0x7e` went from `bad response checksum` (`6e 89 02 00 7e 5c 65 72 28 32 b4 32`) to valid `6e 88 02 00 7e 00 00 00 00 09 c3` |
+| `osd_palette_hacker` | `0x54000` | `0x54060`–`0x540BF` (`96 B`): luminance-matched Matrix-green theme for Pal0 & active Pal1 (all 6 callers of `0:0BE0`/`5:A5E7` pass `R7=1`) | `VERIFY PASS`; visually confirmed green OSD menu |
+| `bootlogo_hacker` | `0x42000` | `0x42166`–`0x4264F`: CC0 Hacker Emblem Glider + `>HACK / RTK::0x1920` (`933 B` VLC + `325 B` `0xFF` pad; blob #2 at `0x42650` untouched) | `VERIFY PASS`; VLC `ended=True`, `80` tiles, `rem=0` |
+| `bootlogo_hook` | `0x0F000`, `0x0D000` | Bank 0 `0:D89E` (`LJMP 0xFF00`) → `171 B` splash routine at `0:FF00`–`0xFFAA` (guarded by unused XRAM `0xE7FE = 0x5A`, loop vars `0xE7FA`–`0xE7FD`, centered via `0:DF3B` at `H=50%, V=50%`, `2.2 s` hold via `0:03D6`, then resumes original `HDMI` popup) | `VERIFY PASS`; emulated in `emu8051.py` and visually confirmed **dead-center** on live boot |
+
+Initial gate checks confirmed `JEDEC ID 85 60 13`, `SR1=0xFC`,
+`WP GPIO 0xFE1D = 0x00`, and a zero-erase `unprotect-test` round-trip
+(`SR1 → 0x00 → 0xFC (OK)`, `WP=0x00`). Every flash restored `SR1=0xFC (OK)`
+and `WP=0x00`, and `./bin/rikosd status` + `0x7E` remained healthy throughout.
+
+### Key Bank 0 OSD helpers verified for custom code
+
+- `0:D89E` (`0:0B02`): popup dispatcher entry (hook target; `R7` = popup ID).
+- `0:FC1F`: clear & disable OSD.
+- `0:0D78` (`5:74A9`): allocate OSD window (`R7` = cols, `R5` = rows, `R3` = flags `0x10`; sets `E6CC`–`E6D1` including font base `E6CF`–`E6D0`).
+- `0:D0E4` / `0:0D7E` (`R7=8`) / `0:0D30` (`E518` transparency) / `0:0BE0` (`R7=1` loads Pal1 at `0x54090`).
+- `0:0D84` (`4:BDB8`): VLC blob loader (`R7=0` blob7 corners, `1` blob6 leftover OEM, `2` blob1 `0x42166`, `3` blob2 `0x42650`, `4` blob3 digits/crosshair, `5` blob5 category icons).
+- `0:D1D5` (`E33E = 0x40`, fg=4 Matrix green / bg=0 black) + `0:FCE0` (`R7=row, R5=col, R3=tile_idx`).
+- `0:0D8A` (`R3=0x1E, R5=1, R7=4`) + `0:D326`/`0:DF3B` (`R7=1, R5=0, R2=0, R3=H%, E336:E337=V%`) + `0:0598` (`R7=0x20`) + `0:0D90` (OSD enable).
+- `0:03D6` (`4:FA6E`): millisecond delay (`R6:R7` ms, Timer 2 `TR2`).
+- Unused XRAM scratch verified across banks 0–5: `0xE7E0`–`0xE7FF` (cleared to `0x00` on reset at `0x1D9B`).
+- Bank 0 free space cave used: `0x0FF00`–`0x0FFAA` (`171 B` used, `85 B` left until `0x0FFFF`).
 
 ## Before any future write is considered
 
 1. **Done (2026-12-23):** Off-device copy of `~/rikosd-dumps/` confirmed.
-2. **Done (offline + live):** `WP#` GPIO = **`0xFE1D`** (active-low: `0x00`
-   protected, `0x01` writable), `P25Q40` table entry at `1:86C8`, and Bank 7
-   FlashDB checksum `crc8(rec[0:15], poly=0x07, init=0x00) & 0x7F` (319/319
-   active records).
-3. **Done:** Palette loader (`5:A5E7`) and all 7 Bank 4 VLC blob loaders
-   located.
-4. **Done (live verified):** Delta manifest `tools/firmware/manifest.json`
-   (`fix_7e`, `0x5520C: 0x89 → 0x88`) flashed, verified, protection-restored,
-   and confirmed via DDC/CI.
-5. **Next (Track B):** Optional visual/UX firmware tweaks (OSD palette at
-   `0x54060`/`0x54090`, Bank 1 menu strings, or Bank 4 boot logo/icons) using
-   the same delta-manifest + revert-pair workflow before considering Track C
-   (custom code in Bank 6, `64 KiB` free).
+2. **Done (offline + live):** `WP#` GPIO = **`0xFE1D`**, `P25Q40` descriptor at
+   `1:86C8`, FlashDB CRC-8 `crc8(rec[0:15], poly=0x07, init=0x00) & 0x7F`
+   (319/319 records), palette loader (`5:A5E7`), and all 7 Bank 4 VLC loaders.
+3. **Done (live verified):** `fix_7e`, `osd_palette_hacker`, `bootlogo_hacker`,
+   and centered `bootlogo_hook` are all flashed, verified, and reversible via
+   their sector pairs in `~/rikosd-dumps/`.
+4. **Next ideas:** Expose undeclared VCPs (`0x62`/`0x6C`/`0x6E`/`0x70`) in the
+   MCCS capabilities strings (`0x33522`/`0x33626`), customize Bank 1 menu labels,
+   swap out unused OEM blob #6 (`0x4432B`), or explore **Track C** (custom
+   code/OSD apps in empty **Bank 6**, `64 KiB` free).
