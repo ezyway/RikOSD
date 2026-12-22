@@ -1,6 +1,6 @@
 # Firmware Memory Map & Prior Art (`RTK 0x1920`)
 
-> **Status (2026-12-23): backup, offline map, `fix_7e`, hacker OSD palette, and dead-center hacker boot logo hook all live-verified.**
+> **Status (2026-12-23): backup, offline map, `fix_7e`, hacker OSD palette, caps/EDID upgrades, OSD polish, and 4-frame animated gliding hacker boot logo all live-verified.**
 >
 > No firmware image, OEM bitmap/logo asset, or vendor binary is stored in this
 > repository. All offsets below were measured offline from a verified double-read
@@ -257,7 +257,11 @@ backups stay strictly outside git in `~/rikosd-dumps/`):
 | `fix_7e` | `0x55000` | `0x5520C`: `0x89 → 0x88` (`MOV A,#89h` → `#88h`) | `VERIFY PASS`; `rikosd get 0x7e` went from `bad response checksum` (`6e 89 02 00 7e 5c 65 72 28 32 b4 32`) to valid `6e 88 02 00 7e 00 00 00 00 09 c3` |
 | `osd_palette_hacker` | `0x54000` | `0x54060`–`0x540BF` (`96 B`): luminance-matched Matrix-green theme for Pal0 & active Pal1 (all 6 callers of `0:0BE0`/`5:A5E7` pass `R7=1`) | `VERIFY PASS`; visually confirmed green OSD menu |
 | `bootlogo_hacker` | `0x42000` | `0x42166`–`0x4264F`: CC0 Hacker Emblem Glider + `>HACK / RTK::0x1920` (`933 B` VLC + `325 B` `0xFF` pad; blob #2 at `0x42650` untouched) | `VERIFY PASS`; VLC `ended=True`, `80` tiles, `rem=0` |
-| `bootlogo_hook` | `0x0F000`, `0x0D000` | Bank 0 `0:D89E` (`LJMP 0xFF00`) → `171 B` splash routine at `0:FF00`–`0xFFAA` (guarded by unused XRAM `0xE7FE = 0x5A`, loop vars `0xE7FA`–`0xE7FD`, centered via `0:DF3B` at `H=50%, V=50%`, `2.2 s` hold via `0:03D6`, then resumes original `HDMI` popup) | `VERIFY PASS`; emulated in `emu8051.py` and visually confirmed **dead-center** on live boot |
+| `bootlogo_hook` | `0x0F000`, `0x0D000` | Bank 0 `0:D89E` (`LJMP 0xFF00`) → initial `171 B` static splash at `0:FF00` (superseded by `bootlogo_anim` below; `0x0D000` hook reused) | `VERIFY PASS`; visually confirmed dead-center |
+| `caps_expose_hidden` | `0x33000` | `0x33522` & `0x33626` (exact `259 B`): `60(01 03 04 0F 10 11 12)` → `60(0F 10 11) 62 6C 6E 70` | `VERIFY PASS`; `rikosd caps` now declares **32 VCPs** (Volume + RGB black levels no longer undeclared) |
+| `edid_identity` | `0x22000` | `0x225D8`: name `RikHack 15.6`, serial text `RIKHACK-1920`, binary serial `0x00001920`, base checksum `0x7B` | `VERIFY PASS`; `rikosd --json info` reports `valid: True`, `product_name: 'RikHack 15.6'`, `serial_text: 'RIKHACK-1920'` |
+| `osd_polish` | `0x12000`, `0x44000` | Title-case `SHARPNESS`/`CLOCK`/`PHASE` (equal length); blank leftover `MEDION` tiles `0..79` in unused Bank 4 blob #6 (`0x4432B`, crosshair/battery `80..223` untouched) | `VERIFY PASS`; visually confirmed |
+| `bootlogo_anim` | `0x5B000`, `0x0F000` | Bank 5 empty sector `0x5B000` (`96 B` VLC loader clearing `E33F:E340=0` + 4 full 80-tile VLC frames = `3,423 B`) + Bank 0 `0:FF00` (`207 B`) playing `>H_` → `>HA_` → `>HAC_` → `>HACK / RTK::0x1920` (`350 ms` each, `1.8 s` hold, dead-center `H=50%, V=50%`) | `VERIFY PASS`; dual-bank `emu8051.py` passed and visually confirmed live |
 
 Initial gate checks confirmed `JEDEC ID 85 60 13`, `SR1=0xFC`,
 `WP GPIO 0xFE1D = 0x00`, and a zero-erase `unprotect-test` round-trip
