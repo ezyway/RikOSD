@@ -1,12 +1,13 @@
 # Firmware research and backup prep
 
-> **Status (2026-12-19): read-only backup + offline mapping complete.**
+> **Status (2026-12-23): backup, offline mapping, and first live reversible patch (`fix_7e`) complete.**
 > A byte-identical double-read 512 KiB SPI flash backup (`P25Q40`-class, JEDEC
-> `85 60 13`, `SR1=0xFC`) was taken over HDMI ISP slave `0x4A` and is stored
-> **outside git** in `~/rikosd-dumps/`. Full memory map, VCP handler analysis,
-> OSD assets, and open-source prior-art comparison live in
-> [Firmware memory map](firmware-map.md). **Zero flash writes have been
-> performed.** RikOSD itself uses standard DDC/CI only.
+> `85 60 13`, `SR1=0xFC`, `WP#` GPIO `0xFE1D`) was taken over HDMI ISP slave
+> `0x4A` and is stored **outside git** in `~/rikosd-dumps/` (with an off-device
+> copy). The single-byte `fix_7e` patch (`0x5520C: 0x89 → 0x88`) has been
+> written, verified, and protection-restored (`SR1=0xFC`, `WP=0x00`); details
+> live in [Firmware memory map](firmware-map.md). RikOSD itself uses standard
+> DDC/CI only.
 
 ## What is known and unknown
 

@@ -50,7 +50,7 @@ Connection at capture time: laptop HDMI -> monitor mini-HDMI (no USB touch devic
 | 0xC6 | Application enable key | 0x005A | |
 | 0xF1 | Manufacturer-specific | 0x0001 (mh=ff ml=ff sh=00 sl=01) | unknown meaning |
 
-Unsupported/broken: `0xC0` usage time (returns unsupported frame reusing stale buffer), `0x7E` trapezoid (firmware hardcodes length `0x89` instead of `0x88`, leaving stale payload), no HDR/overdrive/aspect/OSD-timeout/gamma controls.
+Unsupported/broken: `0xC0` usage time (returns unsupported frame reusing stale buffer), `0x7E` trapezoid (originally hardcoded length `0x89` instead of `0x88`; **fixed live via `fix_7e` patch on 2026-12-23**, now returns valid `6e 88 02 00 7e 00 00 00 00 09 c3`), no HDR/overdrive/aspect/OSD-timeout/gamma controls.
 
 ## Interpretation
 
@@ -61,5 +61,5 @@ Unsupported/broken: `0xC0` usage time (returns unsupported frame reusing stale b
 ## Next steps
 
 1. Host-side custom OSD overlay using DDC/CI for real controls (safe, reversible). **Done:** see `README.md` — RikOSD provides the CLI, GTK4 controller app, GTK3 OSD daemon, and packaging/install scripts in this repository.
-2. Firmware route: **read-only double backup + offline map complete (zero writes).** Confirmed Puya `P25Q40`-class 512 KiB SPI flash (JEDEC `85 60 13`, `SR1=0xFC`) over HDMI ISP `0x4A`; dumps stay outside git (`~/rikosd-dumps/`). Full memory map, DDC/CI disassembly, OSD assets, and prior-art comparison: [`docs/firmware-map.md`](docs/firmware-map.md) and [`docs/firmware.md`](docs/firmware.md). Physical teardown is still useful to confirm exact scaler IC marking, panel model, and button/touch board.
+2. Firmware route: **backup, offline map, `WP#` (`0xFE1D`), and first live reversible patch (`fix_7e`) verified.** Confirmed Puya `P25Q40`-class 512 KiB SPI flash (JEDEC `85 60 13`, `SR1=0xFC`) over HDMI ISP `0x4A`; dumps stay outside git (`~/rikosd-dumps/`). Full memory map, DDC/CI disassembly, OSD assets, FlashDB CRC-8, prior-art comparison, and live `fix_7e` verification: [`docs/firmware-map.md`](docs/firmware-map.md) and [`docs/firmware.md`](docs/firmware.md). Physical teardown is still useful to confirm exact scaler IC marking, panel model, and button/touch board.
 3. Temporary I2C permissions (`chmod a+rw /dev/i2c-8 /dev/i2c-9`) reset on reboot; install a udev rule / i2c group for persistence with `sudo scripts/install-udev.sh`.

@@ -1,12 +1,13 @@
 # Firmware Memory Map & Prior Art (`RTK 0x1920`)
 
-> **Status (2026-12-19): read-only backup + offline mapping complete. Zero flash writes have been performed.**
+> **Status (2026-12-23): read-only backup, offline mapping, and first live reversible patch (`fix_7e`) verified.**
 >
 > No firmware image, OEM bitmap/logo asset, or vendor binary is stored in this
 > repository. All offsets below were measured offline from a verified double-read
-> backup stored outside git (`~/rikosd-dumps/`). Do not attempt any flash write
-> until the board's exact flash write-protect (WP#) path is confirmed and an
-> off-device copy of the backup exists.
+> backup stored outside git (`~/rikosd-dumps/`). An off-device backup copy exists,
+> `WP#` GPIO `0xFE1D` is confirmed both offline and live, and the single-byte
+> `fix_7e` patch (`0x5520C: 0x89 → 0x88`) has been written, verified, and
+> protection-restored (`SR1=0xFC`, `WP=0x00`).
 
 ## Backup & hardware facts
 
@@ -246,19 +247,39 @@ RTD2556 / RTD2795 hardware and solve adjacent parts of the problem:
 | [`madmalkav/RTD2556-Display-DB`](https://github.com/madmalkav/RTD2556-Display-DB) | Check repo | Community DB | Confirms `P25Q40SH` (512 KiB) is used in other portable monitors (e.g. ZSUS PM10.5A / RTD2555T). |
 | [`prsyahmi/rtd_2556`](https://github.com/prsyahmi/rtd_2556), [`public-radiation/RTD2556`](https://github.com/public-radiation/RTD2556) | Various | Board-specific dumps | Unrelated panel firmware dumps; useful only as cross-checks, never to flash onto `RTK 0x1920`. |
 
+## Live write verification (`fix_7e`, 2026-12-23)
+
+First live flash write performed using `tools/firmware/rtd_isp_write.py` with
+`tools/firmware/manifest.json` (`fix_7e` feature, sector `0x55000`, delta built
+outside git in `~/rikosd-dumps/patch-fix7e/`):
+
+1. `status --wp-gpio 0xFE1D`: confirmed `JEDEC ID 85 60 13`, `SR1=0xFC`,
+   `WP GPIO 0xFE1D = 0x00` (active-low protected).
+2. `unprotect-test --write --wp-gpio 0xFE1D`: cleared `SR1 → 0x00`, restored
+   `SR1=0xFC (OK)` and `WP=0x00` cleanly with zero erases.
+3. `patch-set ... --write --wp-gpio 0xFE1D`: changed 1 byte (`0x5520C`:
+   `0x89 → 0x88`, `MOV A,#89h` → `MOV A,#88h`), passed full 4 KiB read-back
+   verification (`VERIFY PASS`), restored `SR1=0xFC (OK)` and `WP=0x00`, and
+   soft-reset via `0xEE <- 0x02`.
+4. Live DDC/CI check (`./bin/rikosd get 0x7e`):
+   - **Before:** `6e 89 02 00 7e 5c 65 72 28 32 b4 32` (`bad response checksum (expected 0x2E, got 0x32)`)
+   - **After:** `6e 88 02 00 7e 00 00 00 00 09 c3` (valid checksum, `error: null`)
+5. `./bin/rikosd info` and `./bin/rikosd status` verified all standard controls
+   healthy. Revert pair remains outside git (`--revert --write --wp-gpio 0xFE1D`).
+
 ## Before any future write is considered
 
-1. **Done (local), pending off-device copy:** Copy `~/rikosd-dumps/` to a
-   second physical drive or encrypted off-device backup.
-2. **Done:** Bank 1 SPI flash driver traced — confirmed **`WP#` GPIO =
-   `0xFE1D`** (active-low: `0x00` protected, `0x01` writable), `P25Q40` table
-   entry at `1:86C8`, and Bank 7 FlashDB checksum
-   `crc8(rec[0:15], poly=0x07, init=0x00) & 0x7F` (319/319 active records).
+1. **Done (2026-12-23):** Off-device copy of `~/rikosd-dumps/` confirmed.
+2. **Done (offline + live):** `WP#` GPIO = **`0xFE1D`** (active-low: `0x00`
+   protected, `0x01` writable), `P25Q40` table entry at `1:86C8`, and Bank 7
+   FlashDB checksum `crc8(rec[0:15], poly=0x07, init=0x00) & 0x7F` (319/319
+   active records).
 3. **Done:** Palette loader (`5:A5E7`) and all 7 Bank 4 VLC blob loaders
    located.
-4. **Done (offline):** Delta manifest `tools/firmware/manifest.json` created
-   for the single-byte `0x7E` fix (`0x5520C`: `0x89 → 0x88`) and validated
-   offline against `rtd_patcher.py` and `rtd_isp_write.py` dry-run.
-5. **Next (requires off-device backup + explicit go-ahead):** Run the
-   live read-only status/unprotect check, then flash the single-sector `fix_7e`
-   patch with `--wp-gpio 0xFE1D` and verify `./bin/rikosd get 0x7e`.
+4. **Done (live verified):** Delta manifest `tools/firmware/manifest.json`
+   (`fix_7e`, `0x5520C: 0x89 → 0x88`) flashed, verified, protection-restored,
+   and confirmed via DDC/CI.
+5. **Next (Track B):** Optional visual/UX firmware tweaks (OSD palette at
+   `0x54060`/`0x54090`, Bank 1 menu strings, or Bank 4 boot logo/icons) using
+   the same delta-manifest + revert-pair workflow before considering Track C
+   (custom code in Bank 6, `64 KiB` free).
