@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rikosd"
+version = "0.2.0"
+description = "Linux DDC/CI controller, custom OSD overlay, and Firmware/Boot Animation Studio for Realtek portable monitors"
+readme = "README.md"
+license = { text = "GPL-3.0-or-later" }
+requires-python = ">=3.11"
+authors = [{ name = "RikOSD Contributors" }]
+keywords = ["ddc", "ddcci", "monitor", "osd", "realtek", "rtd2556", "i2c", "linux"]
+classifiers = [
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Topic :: System :: Hardware",
+]
+
+[project.optional-dependencies]
+firmware = ["Pillow>=9.0"]
+
+[project.scripts]
+rikosd = "rikosd.cli:main"
+
+[project.urls]
+Repository = "https://github.com/ezyway/RikOSD"
+
+[tool.setuptools.packages.find]
+where = ["src"]

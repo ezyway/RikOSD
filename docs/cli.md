@@ -30,7 +30,11 @@ Global options may be given before or after the subcommand.
 | `save` | Send the "save current settings" VCP command |
 | `buses` | List I2C adapters and accessibility |
 | `osd ...` | Control the OSD overlay daemon (`serve`, `ping`, `show`, `notify`, `demo`, `menu`, `hide`, `reload`, `quit`) |
-| `gui` | Launch the GTK4/libadwaita controller app |
+| `gui [--page controls\|color\|info\|explore\|firmware]` | Launch the GTK4/libadwaita controller app |
+| `fw status` | Read-only ISP probe over DDC ISP `0x4A` (JEDEC, `SR1`, `WP#`) |
+| `fw inspect [BACKUP]` | Offline inspection of a 512 KiB backup dump (banks, EDIDs, caps, FlashDB) |
+| `fw manifest` | List verified delta features and descriptions from `tools/firmware/manifest.json` |
+| `fw bootanim [OPTIONS]` | Build/preview/dry-run/flash a Bank 5 boot animation |
 
 `buses` also prints the shell command for installing the udev rule when an
 adapter is inaccessible.
@@ -58,7 +62,60 @@ VCP codes (`0x10`, `10`). Menu features accept labels or hex values:
 ./bin/rikosd profile save night
 ./bin/rikosd profile apply night --osd
 ./bin/rikosd osd menu                # toggle interactive floating OSD menu
+./bin/rikosd gui --page firmware     # open Firmware Lab directly
 ```
+
+## Firmware Lab & Boot Animation Studio (`rikosd fw`)
+
+The `fw` commands wrap the guarded scripts in [`tools/firmware/`](../tools/firmware/README.md).
+They are read-only or dry-run by default and never commit firmware dumps,
+derived `sectors/` directories, or decoded OEM PNGs. Backups and CLI build
+outputs live outside git in `~/rikosd-dumps/`.
+
+```bash
+./bin/rikosd --mock fw status        # simulate ISP probe without hardware
+./bin/rikosd fw status               # live read-only probe: JEDEC/SR1/WP# 0xFE1D
+./bin/rikosd fw inspect              # auto-detect ~/rikosd-dumps/riitek-rtk1920-dump1.bin
+./bin/rikosd fw inspect path/to/backup.bin --json
+./bin/rikosd fw manifest             # list verified delta patch features
+./bin/rikosd --mock fw manifest --json
+```
+
+Build and preview a Bank 5 boot animation (requires Pillow):
+
+```bash
+./bin/rikosd fw bootanim --style glider --theme linear --gif /tmp/preview.gif
+./bin/rikosd fw bootanim --style terminal --theme matrix \
+    --title "RikHack 15.6\"" --badge1 ">HACK" --badge2 "RTK::0x1920" \
+    --status "hack the planet" --hold-ms 1700 \
+    --out-dir ~/rikosd-dumps/my-bootanim
+./bin/rikosd fw bootanim --style custom_gif --import ~/my.gif --theme linear
+```
+
+Without `--write`, `fw bootanim` validates the generated `sectors/` directory
+and prints the dry-run summary; it does not touch the flash (and exits cleanly
+after building/GIF export if no backup is present). To flash:
+
+```bash
+./bin/rikosd --mock fw bootanim --style pulse --theme cyberpunk --out-dir /tmp/out
+./bin/rikosd fw bootanim --style glider --theme linear --backup ~/rikosd-dumps/riitek-rtk1920-dump1.bin --write
+```
+
+`--write` requires a verified 512 KiB backup, reads live `ORIG` sectors before
+flashing (so differences from the backup are captured for rollback),
+writes `0x0F000` + `0x5B000`–`0x5F000` (plus `0x54000` unless
+`--no-palette-sync`), and enforces JEDEC `85 60 13`, `WP#` GPIO `0xFE1D`,
+20 ms NVIDIA RM yield, per-bus lock, read-back verification, rollback on
+failure, `SR1`/`WP#` restore, and `0xEE <- 0x02` soft-reset exit.
+
+Boot animation styles: `glider`, `terminal`, `pulse`, `custom_gif`.
+Themes: `linear`, `matrix`, `cyberpunk`, `amber`, `mono`.
+Relevant flags: `--title`, `--badge1`, `--badge2`, `--status`, `--hold-ms`,
+`--import PATH` (for `custom_gif`), `--no-palette-sync`, `--gif PATH`,
+`--backup PATH`, `--out-dir PATH`, `--write`.
+
+The GUI exposes the same workflow in its **Firmware** tab
+(`./bin/rikosd gui --page firmware`, see [GUI guide](gui.md#pages)).
 
 ## Exit codes
 

@@ -5,6 +5,8 @@ RikOSD includes a GTK4 + libadwaita controller app (`dev.riktek.RikOSD`).
 ```bash
 ./bin/rikosd gui            # real monitor (auto-detected bus)
 ./bin/rikosd --mock gui     # try without hardware
+
+./bin/rikosd gui --page firmware   # open Firmware Lab & Boot Animation Studio directly
 ```
 
 ## Screenshots
@@ -35,6 +37,34 @@ RikOSD includes a GTK4 + libadwaita controller app (`dev.riktek.RikOSD`).
   dialog (uses `--force`), **full `0x00`–`0xFF` VCP sweep & snapshot diff**
   (progress bar, cancel, pin baseline, export/import JSON, filter unsupported,
   click row to fill raw read/write), and existing OSD preview buttons.
+- **Firmware** (`rikosd gui --page firmware`) — guarded **Firmware Lab &
+  Boot Animation Studio** with a four-step workflow:
+  1. **Hardware & Backup** — auto-detects the 512 KiB dump in
+     `~/rikosd-dumps/`, shows SHA-256/size validation, `Choose…` for another
+     backup, read-only `Probe ISP` (JEDEC `85 60 13`, `SR1`, `WP# 0xFE1D`),
+     `Inspect Dump`, and `New Backup…` (verified double-read).
+  2. **Boot Animation Studio** — live animated PNG preview of a 16-frame
+     full-color `24×7` (`288×126 px`) Bank 5 animation; choose `glider`,
+     `terminal`, `pulse`, or `custom_gif` (import GIF/PNG), 5 color themes
+     with swatches (`linear`, `matrix`, `cyberpunk`, `amber`, `mono`), edit
+     title/badges/status/final hold, optionally sync the Bank 5 OSD palette,
+     watch the Bank 5 byte budget level bar, `Preview`, `Export GIF`,
+     `Dry-Run`, and `Flash Animation…` (writes `0x0F000` + `0x5B000`–`0x5F000`
+     and optionally `0x54000`, with live ORIG snapshot, confirmation, read-back
+     verification and rollback).
+  3. **Firmware Patches (`manifest.json`)** — toggle verified delta features
+     (`fix_7e`, `osd_palette_linear`, `caps_expose_hidden`, `edid_identity`,
+     `osd_polish`, …), `Check Backup`, `Build & Dry-Run`, `Flash Selected…`.
+  4. **Restore, Revert & Activity Log** — pick any `sectors/` directory
+     (for example `restore-stock-osd/sectors`), `Dry-Run`, `Revert…`, and read
+     the live monospace activity log.
+
+  Firmware operations are dry-run unless you pass the explicit confirmation
+  dialog; every write verifies JEDEC/WP#, checks live `ORIG` sectors before
+  erasing, verifies read-back, and restores `SR1`/`WP#` (soft-reset exit via
+  `0xEE <- 0x02`). `--mock` exercises the whole flow without touching
+  hardware. Boot Animation Studio requires Pillow (`python3-pil`); the page
+  shows a hint and keeps the other firmware steps usable without it.
 
 ## Behaviour
 
@@ -48,7 +78,8 @@ read-back.
 
 - On Wayland the GUI runs natively; set `RIKOSD_GUI_X11=1` to force
   `GDK_BACKEND=x11`.
-- `RIKOSD_GUI_PAGE=controls|color|info|explore` selects the initial page.
+- `RIKOSD_GUI_PAGE=controls|color|info|explore|firmware` or `rikosd gui
+  --page <page>` selects the initial page.
 - The app ID is `dev.riktek.RikOSD` and multiple windows are allowed
   (`NON_UNIQUE`).
 

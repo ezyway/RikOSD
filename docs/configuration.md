@@ -49,7 +49,7 @@ reloads the config in the running daemon and repositions/re-renders the OSD.
 | `RIKOSD_MOCK` | `1/true/yes/on` enables the mock monitor |
 | `RIKOSD_DEBUG` | `1/true/yes` logs raw DDC/CI frames to stderr |
 | `RIKOSD_CONFIG` | Config file path |
-| `RIKOSD_GUI_PAGE` | Initial GUI page (`controls`, `color`, `info`, `explore`) |
+| `RIKOSD_GUI_PAGE` | Initial GUI page (`controls`, `color`, `info`, `explore`, `firmware`) |
 | `RIKOSD_GUI_X11` | Force the GUI onto X11 (`GDK_BACKEND=x11`) |
 | `XDG_RUNTIME_DIR` | Socket, cache and daemon log location (`rikosd/` inside) |
 

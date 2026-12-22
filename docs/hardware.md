@@ -61,18 +61,26 @@ by `rikosd info` and `status --all`.
 - `/dev/i2c-*` permissions are temporary until the udev rule is installed
   ([Installation](installation.md#permissions)).
 
-## Firmware / teardown phase
+## Firmware phase (live-verified 2026-12-23)
 
-Planned next stage, only after physical teardown and identification. Research
-notes, community ISP paths, flash backup procedure and the teardown checklist
-are in [Firmware research](firmware.md) — research only, with no firmware
-tools in RikOSD yet:
+Backup, memory map, `WP#` (`0xFE1D`), `fix_7e`, Linear/GitHub Dark OSD palette,
+EDID/caps upgrades, OSD polish, and the 16-frame full-color `24×7`
+(`288×126 px`) Bank 5 delta-span boot animation are all live-verified; stock
+OSD is restored, and dumps/derived `sectors/` stay outside git
+(`~/rikosd-dumps/`). RikOSD ships the guarded tooling via
+`rikosd fw` and the GUI **Firmware** tab (dry-run by default, verified backup
+required, JEDEC `85 60 13`, `WP#` `0xFE1D`, live ORIG verification, read-back
+verify, rollback and `SR1`/`WP#` restore). Details:
+[Firmware research](firmware.md), [Firmware memory map](firmware-map.md), and
+[Firmware tooling](../tools/firmware/README.md).
+
+Still useful for completeness:
 
 1. Photograph and identify the scaler marking, SPI flash package/part number,
    panel label, touch controller/flex and button board.
-2. Obtain a **full flash backup** before any write; dump twice, compare
-   hashes/JEDEC ID, keep multiple copies.
-3. Treat ISP-over-HDMI tools (e.g. Windows-only RTD2556/JG2555TB-oriented
-   tools) as unverified on this unit until identification and backup succeed.
-4. Keep the host-side controller usable throughout — it only uses standard
-   DDC/CI and makes no persistent firmware changes.
+2. Keep multiple copies of the verified double-read 512 KiB flash backup.
+3. Treat unverified third-party ISP tools/community images as off-limits for
+   flashing on this unit.
+4. Day-to-day controller/OSD use remains standard DDC/CI with no firmware
+   writes; Boot Animation Studio works in **Bank 5** (Bank 6 execution via
+   `0:022C`/`0:1A60` did not run on live hardware).

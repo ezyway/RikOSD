@@ -366,7 +366,7 @@ class RikosdWindow(Adw.ApplicationWindow):
         config_path: str | None,
     ) -> None:
         super().__init__(application=app, title=APP_NAME)
-        self.set_default_size(980, 760)
+        self.set_default_size(1080, 780)
         self.set_size_request(760, 560)
         self.bus = bus
         self.mock = mock
@@ -484,6 +484,12 @@ class RikosdWindow(Adw.ApplicationWindow):
         )
         self.stack.add_titled_with_icon(
             self._build_explore_page(), "explore", "Explore", "dialog-information-symbolic"
+        )
+        from .gui_firmware import FirmwarePage
+
+        self._firmware_page = FirmwarePage(self)
+        self.stack.add_titled_with_icon(
+            self._firmware_page.widget, "firmware", "Firmware", "applications-engineering-symbolic"
         )
 
     def _make_slider_row(
@@ -2089,6 +2095,8 @@ class RikosdWindow(Adw.ApplicationWindow):
     # -- shutdown ----------------------------------------------------------
     def _on_close(self, *_args) -> bool:
         self._sweep_cancel.set()
+        if getattr(self, "_firmware_page", None) is not None:
+            self._firmware_page.shutdown()
         if self._batch_timer_id is not None:
             try:
                 GLib.source_remove(self._batch_timer_id)

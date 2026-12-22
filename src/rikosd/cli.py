@@ -333,7 +333,49 @@ def build_parser() -> argparse.ArgumentParser:
 
     # -- gui ---------------------------------------------------------------
     p = sub.add_parser("gui", parents=[common], help="launch the GTK4/libadwaita controller app")
+    p.add_argument(
+        "--page",
+        choices=("controls", "color", "info", "explore", "firmware"),
+        help="initial page to open (overrides RIKOSD_GUI_PAGE)",
+    )
     p.set_defaults(func=cmd_gui)
+
+    # -- fw (firmware lab & boot animation studio) -------------------------
+    fw = sub.add_parser(
+        "fw",
+        help="guarded firmware inspection, patches and Bank 5 boot animation studio",
+    )
+    fw_sub = fw.add_subparsers(dest="fw_cmd", required=True)
+
+    f = fw_sub.add_parser("status", parents=[common], help="read-only ISP probe (JEDEC/SR1/WP#)")
+    f.set_defaults(func=cmd_fw_status)
+
+    f = fw_sub.add_parser("inspect", parents=[common], help="inspect a local 512 KiB backup offline")
+    f.add_argument("backup", nargs="?", help="backup .bin path (default: auto-detect in ~/rikosd-dumps)")
+    f.set_defaults(func=cmd_fw_inspect)
+
+    f = fw_sub.add_parser("manifest", parents=[common], help="list verified delta features in manifest.json")
+    f.set_defaults(func=cmd_fw_manifest)
+
+    f = fw_sub.add_parser(
+        "bootanim",
+        parents=[common],
+        help="build, preview GIF, dry-run or flash a Bank 5 boot animation",
+    )
+    f.add_argument("--style", choices=("glider", "terminal", "pulse", "custom_gif"), default="glider")
+    f.add_argument("--theme", choices=("linear", "matrix", "cyberpunk", "amber", "mono"), default="linear")
+    f.add_argument("--title", default='RikHack 15.6"')
+    f.add_argument("--badge1", default=">HACK")
+    f.add_argument("--badge2", default="RTK::0x1920")
+    f.add_argument("--status", default="hack the planet")
+    f.add_argument("--hold-ms", type=int, default=1700)
+    f.add_argument("--import", dest="import_path", default="", help="GIF or PNG source for --style custom_gif")
+    f.add_argument("--no-palette-sync", action="store_true", help="do not update Bank 5 OSD palette (0x54000)")
+    f.add_argument("--gif", default="", help="write animated GIF preview to this path")
+    f.add_argument("--backup", default="", help="512 KiB backup path (default: auto-detect)")
+    f.add_argument("--out-dir", default="", help="output directory for generated sectors/")
+    f.add_argument("--write", action="store_true", help="flash to monitor (default is safe dry-run)")
+    f.set_defaults(func=cmd_fw_bootanim)
 
     return parser
 
@@ -1224,8 +1266,12 @@ def cmd_osd_quit(args: argparse.Namespace, opts: Options) -> int:
 
 
 def cmd_gui(args: argparse.Namespace, opts: Options) -> int:
+    import os
+
     from . import gui
 
+    if getattr(args, "page", None):
+        os.environ["RIKOSD_GUI_PAGE"] = args.page
     return gui.run(
         bus=opts.bus,
         mock=opts.mock,
@@ -1233,6 +1279,126 @@ def cmd_gui(args: argparse.Namespace, opts: Options) -> int:
         config=opts.config,
         config_path=opts.config_path,
     )
+
+
+def _fw_bus(opts: Options) -> int:
+    if opts.bus is not None:
+        return int(opts.bus)
+    return resolve_bus(None, opts.config) if not opts.mock else 9
+
+
+def cmd_fw_status(args: argparse.Namespace, opts: Options) -> int:
+    from . import firmware
+
+    st = firmware.probe_isp(_fw_bus(opts), mock=opts.mock)
+    payload = {
+        "bus": st.bus,
+        "jedec": st.jedec,
+        "sr1": f"0x{st.sr1:02X}",
+        "wp_gpio": f"0x{st.wp_gpio:04X}",
+        "wp_value": f"0x{st.wp_value:02X}",
+        "size": st.size,
+        "mock": st.mock,
+    }
+    if opts.json:
+        _print_json(payload)
+    else:
+        tag = "[mock] " if st.mock else ""
+        print(
+            f"{tag}ISP /dev/i2c-{st.bus}: JEDEC={st.jedec}  SR1=0x{st.sr1:02X}  "
+            f"WP(0x{st.wp_gpio:04X})=0x{st.wp_value:02X}  size={st.size} B"
+        )
+    return 0
+
+
+def cmd_fw_inspect(args: argparse.Namespace, opts: Options) -> int:
+    from . import firmware
+
+    bak = Path(args.backup).expanduser() if args.backup else firmware.find_default_backup()
+    if bak is None:
+        raise ConfigError("No backup found. Pass a path or place dump in ~/rikosd-dumps/.")
+    info = firmware.inspect_dump(bak)
+    if opts.json:
+        _print_json(info)
+    else:
+        print(f"File: {bak}  ({info['size']} B, sum16={info['sum16']}, sha256={info['sha256'][:16]}…)")
+        for b in info.get("banks", []):
+            print(f"  Bank {b['bank']}: {b['ff_percent']:5.1f}% free  last={b['last_used']}")
+        print(
+            f"EDIDs: {len(info.get('edids', []))}  Caps: {len(info.get('caps', []))}  "
+            f"FlashDB records: {info.get('flashdb', {}).get('records', 0)}"
+        )
+    return 0
+
+
+def cmd_fw_manifest(args: argparse.Namespace, opts: Options) -> int:
+    from . import firmware
+
+    m = firmware.load_manifest()
+    if opts.json:
+        _print_json(m.get("features", []))
+    else:
+        print(f"Manifest: {m.get('board', '')}")
+        for feat in m.get("features", []):
+            dflt = " [default]" if feat.get("default") else ""
+            print(f"  {feat['id']:22s}{dflt}  {feat.get('description', '')}")
+    return 0
+
+
+def cmd_fw_bootanim(args: argparse.Namespace, opts: Options) -> int:
+    from . import bootanim, firmware
+
+    cfg = bootanim.BootAnimConfig(
+        style=args.style,
+        theme=args.theme,
+        title=args.title,
+        badge1=args.badge1,
+        badge2=args.badge2,
+        status=args.status,
+        hold_ms=args.hold_ms,
+        import_path=args.import_path,
+        sync_osd_palette=not args.no_palette_sync,
+    )
+    build = bootanim.build_bootanim(cfg)
+    print(
+        f"Boot animation '{cfg.style}' / '{cfg.theme}': "
+        f"{build.frame_count} frames, {build.total_vlc_bytes:,} / {build.budget_bytes:,} B VLC, "
+        f"{build.total_duration_ms / 1000:.2f}s total"
+    )
+    if args.gif:
+        out_gif = Path(args.gif).expanduser()
+        out_gif.parent.mkdir(parents=True, exist_ok=True)
+        out_gif.write_bytes(build.gif_bytes)
+        print(f"Saved animated GIF -> {out_gif}")
+
+    bak_path = Path(args.backup).expanduser() if args.backup else firmware.find_default_backup()
+    if bak_path is None:
+        if args.write:
+            raise ConfigError("No 512 KiB backup found. Pass --backup PATH before flashing.")
+        return 0
+
+    out_dir = Path(args.out_dir).expanduser() if args.out_dir else (firmware.DEFAULT_DUMP_DIR / "cli-bootanim-build")
+    bak_bytes = bak_path.read_bytes()
+    bus = _fw_bus(opts)
+    addrs = bootanim.target_sector_addrs(include_palette=cfg.sync_osd_palette, include_hook=True)
+    live = (
+        firmware.read_live_sectors(bus, addrs, backup_fallback=bak_bytes, mock=opts.mock, log=print)
+        if args.write
+        else None
+    )
+    written = bootanim.package_bootanim_sectors(build, bak_bytes, out_dir, live_sectors=live)
+    if not written:
+        print("Monitor already matches this exact boot animation.")
+        return 0
+    firmware.flash_sector_dir(
+        bus,
+        out_dir / "sectors",
+        wp_gpio=firmware.DEFAULT_WP_GPIO,
+        dry_run=not args.write,
+        mock=opts.mock,
+        log=print,
+    )
+    return 0
 
 
 # ---------------------------------------------------------------------------

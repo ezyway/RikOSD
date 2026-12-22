@@ -13,6 +13,10 @@ packaging is required. `scripts/install-user.sh` adds it to your desktop.
   (`python3-gi`, `gir1.2-gtk-4.0`, `gir1.2-adw-1`, `gir1.2-gtk-3.0` on
   Debian/Ubuntu) plus `xrandr` for OSD positioning. The CLI and tests work
   without them.
+- **Optional:** Pillow (`python3-pil` or `pip install Pillow`) enables the GUI
+  Boot Animation Studio and `rikosd fw bootanim` rendering/GIF export. The
+  rest of `rikosd fw` (`status`, `inspect`, `manifest`, manifest patches) works
+  without it.
 - Optional reference tools: `ddcutil` and `edid-decode`. They are **not**
   invoked by RikOSD; `scripts/setup-deps.sh` unpacks them into `.tools/` for
   manual comparison without root (run with
@@ -57,10 +61,17 @@ scripts/install-user.sh --uninstall
 This is user-level only (no root). It installs:
 
 - `~/.local/bin/rikosd` symlink to this checkout,
-- `~/.local/share/applications/dev.riktek.RikOSD.desktop` and
+- `~/.local/share/applications/dev.riktek.RikOSD.desktop` (including the
+  right-click **Boot Animation & Firmware Studio** desktop action) and
   `~/.local/share/icons/hicolor/scalable/apps/dev.riktek.RikOSD.svg`,
 - `~/.config/systemd/user/rikosd-osd.service` (enabled for the next graphical
   login; start now with `systemctl --user start rikosd-osd.service`).
+
+From a release tarball, unpack `rikosd-0.2.0-linux.tar.gz` and run
+`./bin/rikosd ...` or `scripts/install-user.sh` inside the extracted folder.
+To build one from the checkout, run `./scripts/build-release.sh` (creates
+`dist/rikosd-0.2.0-linux.tar.gz` + `.sha256` and refuses leaked dumps or
+`sectors/`).
 
 The session integration assets live in [`packaging/`](../packaging).
 

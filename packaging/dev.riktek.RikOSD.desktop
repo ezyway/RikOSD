@@ -10,3 +10,8 @@ Categories=Settings;HardwareSettings;Monitor;
 Keywords=monitor;ddc;ddci;ddcutil;brightness;contrast;volume;osd;riitek;portable;
 StartupNotify=true
 StartupWMClass=rikosd
+Actions=firmware-studio;
+
+[Desktop Action firmware-studio]
+Name=Boot Animation & Firmware Studio
+Exec=rikosd gui --page firmware

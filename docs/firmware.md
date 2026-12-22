@@ -6,8 +6,10 @@
 > `0x4A` and is stored **outside git** in `~/rikosd-dumps/` (with an off-device
 > copy). All live reversible patches are verified and protection-restored
 > (`SR1=0xFC`, `WP=0x00`); the full table and `RikOS`/Bank 6 lessons learned
-> live in [Firmware memory map](firmware-map.md). RikOSD itself uses standard
-> DDC/CI only.
+> live in [Firmware memory map](firmware-map.md). Day-to-day controller/CLI/OSD
+> use is standard DDC/CI; the optional Firmware Lab / `rikosd fw` commands
+> wrap the guarded dry-run-by-default ISP and patch scripts documented in
+> [Firmware tooling](../tools/firmware/README.md).
 
 ## What is known and unknown
 

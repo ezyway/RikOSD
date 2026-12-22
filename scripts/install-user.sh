@@ -83,8 +83,9 @@ install -m 0644 "$REPO_ROOT/assets/rikosd.svg" "$ICON_DIR/$APP_ID.svg"
 # ~/.local/bin is not on the desktop session's PATH.
 desktop_tmp="$(mktemp)"
 trap 'rm -f "$desktop_tmp"' EXIT
-sed "s|^Exec=.*|Exec=\"$BIN_DIR/rikosd\" gui|" \
-  "$REPO_ROOT/packaging/$APP_ID.desktop" > "$desktop_tmp"
+sed -e "s|^Exec=rikosd gui\$|Exec=\"$BIN_DIR/rikosd\" gui|" \
+    -e "s|^Exec=rikosd gui --page firmware\$|Exec=\"$BIN_DIR/rikosd\" gui --page firmware|" \
+    "$REPO_ROOT/packaging/$APP_ID.desktop" > "$desktop_tmp"
 install -m 0644 "$desktop_tmp" "$APP_DIR/$APP_ID.desktop"
 
 echo "Installed launcher:  $BIN_DIR/rikosd -> $LAUNCHER"
@@ -109,3 +110,5 @@ fi
 
 refresh_caches
 echo "Done. Start the controller with: rikosd gui"
+echo "Firmware Lab & Boot Animation Studio: rikosd gui --page firmware"
+echo "  (Boot Animation Studio preview/GIF export needs Pillow: sudo apt install python3-pil or pip install Pillow)"
