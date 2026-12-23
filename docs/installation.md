@@ -34,9 +34,9 @@ Build the Linux artifacts into `dist/` (each gets a `.sha256` checksum):
 
 ```bash
 ./scripts/build-release.sh --all        # tarball + .deb + AppImage + Flatpak
-./scripts/build-deb.sh                  # dist/rikosd_0.2.0_all.deb
-./scripts/build-appimage.sh             # dist/rikosd-0.2.0-x86_64.AppImage
-./scripts/build-flatpak.sh              # dist/rikosd-0.2.0-x86_64.flatpak
+./scripts/build-deb.sh                  # dist/rikosd_0.3.0_all.deb
+./scripts/build-appimage.sh             # dist/rikosd-0.3.0-x86_64.AppImage
+./scripts/build-flatpak.sh              # dist/rikosd-0.3.0-x86_64.flatpak
 ```
 
 `scripts/build-release.sh` builds the portable tarball and `.deb` by default;
@@ -47,7 +47,7 @@ firmware dumps, derived `sectors/`, `.tools/`, caches and tests.
 ### Debian / Ubuntu `.deb`
 
 ```bash
-sudo apt install ./dist/rikosd_0.2.0_all.deb
+sudo apt install ./dist/rikosd_0.3.0_all.deb
 rikosd --version
 rikosd gui
 ```
@@ -65,9 +65,9 @@ rikosd gui
 ### AppImage
 
 ```bash
-chmod +x dist/rikosd-0.2.0-x86_64.AppImage
-./dist/rikosd-0.2.0-x86_64.AppImage --version
-./dist/rikosd-0.2.0-x86_64.AppImage gui
+chmod +x dist/rikosd-0.3.0-x86_64.AppImage
+./dist/rikosd-0.3.0-x86_64.AppImage --version
+./dist/rikosd-0.3.0-x86_64.AppImage gui
 ```
 
 The AppImage bundles the application tree, desktop entry, icon and metainfo,
@@ -86,7 +86,7 @@ from a checkout if `/dev/i2c-*` is not accessible. Building the AppImage uses
 flatpak-builder --user --install --force-clean build packaging/flatpak/dev.riktek.RikOSD.yml
 flatpak run dev.riktek.RikOSD
 # or install the bundled single-file build:
-flatpak install --user ./dist/rikosd-0.2.0-x86_64.flatpak
+flatpak install --user ./dist/rikosd-0.3.0-x86_64.flatpak
 ```
 
 - Manifest: `packaging/flatpak/dev.riktek.RikOSD.yml`, targeting
@@ -147,10 +147,10 @@ This is user-level only (no root). It installs:
   action) and
   `~/.local/share/icons/hicolor/scalable/apps/dev.riktek.RikOSD.svg`.
 
-From a release tarball, unpack `rikosd-0.2.0-linux.tar.gz` and run
+From a release tarball, unpack `rikosd-0.3.0-linux.tar.gz` and run
 `./bin/rikosd ...` or `scripts/install-user.sh` inside the extracted folder.
 To build one from the checkout, run `./scripts/build-release.sh` (creates
-`dist/rikosd-0.2.0-linux.tar.gz` + `.sha256` and refuses leaked dumps or
+`dist/rikosd-0.3.0-linux.tar.gz` + `.sha256` and refuses leaked dumps or
 `sectors/`).
 
 The session integration assets live in [`packaging/`](../packaging).

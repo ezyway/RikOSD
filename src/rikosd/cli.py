@@ -317,6 +317,20 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--write", action="store_true", help="flash to monitor (default is safe dry-run)")
     f.set_defaults(func=cmd_fw_bootanim)
 
+    f = fw_sub.add_parser(
+        "nosignal",
+        parents=[common],
+        help="set no-signal screen background RGB and optional black/white no-signal OSD palette",
+    )
+    f.add_argument("--screen", default="#000000", help="no-signal screen background hex RGB (default #000000)")
+    f.add_argument("--osd-bg", default="#000000", help="no-signal OSD box background hex RGB (default #000000)")
+    f.add_argument("--osd-fg", default="#FFFFFF", help="no-signal OSD text hex RGB (default #FFFFFF)")
+    f.add_argument("--no-osd-override", action="store_true", help="leave no-signal OSD on normal Palette 1")
+    f.add_argument("--backup", default="", help="512 KiB backup path (default: auto-detect)")
+    f.add_argument("--out-dir", default="", help="output directory for generated sectors/")
+    f.add_argument("--write", action="store_true", help="flash to monitor (default is safe dry-run)")
+    f.set_defaults(func=cmd_fw_nosignal)
+
     return parser
 
 
@@ -1065,7 +1079,14 @@ def cmd_gui(args: argparse.Namespace, opts: Options) -> int:
 def _fw_bus(opts: Options) -> int:
     if opts.bus is not None:
         return int(opts.bus)
-    return resolve_bus(None, opts.config) if not opts.mock else 9
+    if opts.mock:
+        return 9
+    preferred = resolve_bus(None, opts.config)
+    if preferred is not None:
+        return int(preferred)
+    from .display import detect_bus
+
+    return int(detect_bus().bus)
 
 
 def _fw_notice() -> None:
@@ -1180,6 +1201,46 @@ def cmd_fw_bootanim(args: argparse.Namespace, opts: Options) -> int:
     written = bootanim.package_bootanim_sectors(build, bak_bytes, out_dir, live_sectors=live)
     if not written:
         print("Monitor already matches this exact boot animation.")
+        return 0
+    firmware.flash_sector_dir(
+        bus,
+        out_dir / "sectors",
+        wp_gpio=firmware.DEFAULT_WP_GPIO,
+        dry_run=not args.write,
+        mock=opts.mock,
+        log=print,
+    )
+    return 0
+
+
+def cmd_fw_nosignal(args: argparse.Namespace, opts: Options) -> int:
+    from . import firmware
+
+    cfg = firmware.NoSignalConfig(
+        screen_rgb=firmware.parse_hex_rgb(args.screen),
+        osd_override=not args.no_osd_override,
+        osd_bg_rgb=firmware.parse_hex_rgb(args.osd_bg),
+        osd_fg_rgb=firmware.parse_hex_rgb(args.osd_fg),
+    )
+    bak_path = Path(args.backup).expanduser() if args.backup else firmware.find_default_backup()
+    if bak_path is None:
+        raise ConfigError("No 512 KiB backup found. Pass --backup PATH.")
+    bak_bytes = bak_path.read_bytes()
+    out_dir = Path(args.out_dir).expanduser() if args.out_dir else (firmware.DEFAULT_DUMP_DIR / "cli-nosignal-build")
+    bus = _fw_bus(opts)
+    addrs = firmware.no_signal_sector_addrs(osd_override=cfg.osd_override)
+    live = (
+        firmware.read_live_sectors(bus, addrs, backup_fallback=bak_bytes, mock=opts.mock, log=print)
+        if args.write
+        else None
+    )
+    written = firmware.package_no_signal_sectors(cfg, bak_bytes, out_dir, live_sectors=live)
+    print(
+        f"No-signal screen={firmware.rgb_to_hex(cfg.screen_rgb)}  "
+        f"osd_override={cfg.osd_override} (bg={firmware.rgb_to_hex(cfg.osd_bg_rgb)}, fg={firmware.rgb_to_hex(cfg.osd_fg_rgb)})"
+    )
+    if not written:
+        print("Monitor already matches this no-signal configuration.")
         return 0
     firmware.flash_sector_dir(
         bus,

@@ -213,6 +213,18 @@ end marker reached). **Bitmaps/PNGs are kept strictly outside this repo.**
   offset `0x4A122`, raw byte `FF -> 00`) changes the immediate to
   `MOV R3,#00h`, so the same path writes RGB `(0,0,0)` instead. It leaves the
   stock OSD palette/foreground colors and boot animation untouched.
+- **Arbitrary RGB + No-Signal-only OSD palette (`rikosd fw nosignal` / GUI
+  Step 3):**
+  - Redirects `4:A121` (`LJMP 0xFF00; NOP; NOP`) to a 14-byte cave at `4:FF00`
+    setting any 24-bit `(R7=R, R5=G, R3=B)` before `LCALL 0x0574`.
+  - Uses **unused Palette 0 (`0x54060`)** exclusively for popup IDs `0x00`,
+    `0x01`, `0x02` (No Signal / No Cable / Out of Range) and `0x08` (Power
+    Saving) + `0x05`, via a 23-byte helper at **`0:FFD3`** (zero overlap with
+    `0:FF00`–`0:FFD2` boot animation!) hooked at `0:DA19` and `0:D8BF`. Normal
+    menus, source banners, and the boot animation continue using Palette 1
+    (`0x54090`) untouched. Palette 0 maps indices `0`, `4` (rounded box/corners),
+    and `6` (inner fill) to the OSD background color, and all text/accent
+    indices to the foreground color.
 
 ## Bank 1 internal flash driver & Bank 7 data
 

@@ -34,6 +34,7 @@ Global options may be given before or after the subcommand.
 | `fw inspect [BACKUP]` | Offline inspection of a 512 KiB backup dump (banks, EDIDs, caps, FlashDB) |
 | `fw manifest` | List verified delta features and descriptions from `tools/firmware/manifest.json` |
 | `fw bootanim [OPTIONS]` | Build/preview/dry-run/flash a Bank 5 boot animation |
+| `fw nosignal [OPTIONS]` | Set no-signal screen RGB (`CR6D`) and optional dedicated Palette 0 black/white no-signal OSD |
 
 `buses` also prints the shell command for installing the udev rule when an
 adapter is inaccessible.
@@ -102,6 +103,16 @@ after building/GIF export if no backup is present). To flash:
 ```bash
 ./bin/rikosd --mock fw bootanim --style pulse --theme cyberpunk --out-dir /tmp/out
 ./bin/rikosd fw bootanim --style glider --theme linear --backup ~/rikosd-dumps/riitek-rtk1920-dump1.bin --write
+```
+
+Customize the no-signal screen background color and give only the No-Signal /
+Power-Saving popups their own dedicated black-background / white-text palette
+(Palette 0 at `0x54060`, leaving normal menus on Palette 1):
+
+```bash
+./bin/rikosd fw nosignal --screen '#000000' --osd-bg '#000000' --osd-fg '#FFFFFF'
+./bin/rikosd fw nosignal --screen '#0D1117' --osd-bg '#000000' --osd-fg '#FFFFFF' --write
+./bin/rikosd fw nosignal --screen '#0000FF' --no-osd-override --write   # back to stock blue
 ```
 
 `--write` requires a verified 512 KiB backup, reads live `ORIG` sectors before

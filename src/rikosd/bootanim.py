@@ -1019,18 +1019,19 @@ def package_bootanim_sectors(
     n0d[0x89E : 0x8A1] = bytes([0x02, 0xFF, 0x00])
     emit(0x0D000, o0d, bytes(n0d))
 
-    # 0x0F000: 0:FF00..0:FFFF caller
+    # 0x0F000: 0:FF00..0:FFD2 caller (preserve 0:FFD3..0:FFFF used by nosig_pal!)
     o0f = get_orig(0x0F000)
     n0f = bytearray(o0f)
-    n0f[0xF00:0x1000] = b"\xFF" * 0x100
+    n0f[0xF00:0xFD3] = b"\xFF" * (0xFD3 - 0xF00)
+    if len(build.b0_code) > (0xFD3 - 0xF00):
+        raise ValueError(f"Bank 0 boot_hook ({len(build.b0_code)} B) overlaps 0:FFD3 nosig_pal")
     n0f[0xF00 : 0xF00 + len(build.b0_code)] = build.b0_code
     emit(0x0F000, o0f, bytes(n0f))
 
-    # 0x54000: optional synced 16-color palette (Pal0 + active Pal1)
+    # 0x54000: optional synced 16-color palette (active Pal1 only; keep Pal0 for No-Signal OSD!)
     if build.config.sync_osd_palette:
         o54 = get_orig(0x54000)
         n54 = bytearray(o54)
-        n54[0x060:0x090] = build.palette_bytes
         n54[0x090:0x0C0] = build.palette_bytes
         emit(0x54000, o54, bytes(n54))
 

@@ -37,7 +37,7 @@ RikOSD includes a GTK4 + libadwaita controller app (`dev.riktek.RikOSD`).
   click row to fill raw read/write).
 - **Firmware** (`rikosd gui --page firmware`) — **EXPERIMENTAL** guarded
   **Firmware Lab & Boot Animation Studio** with a prominent warning banner and
-  a four-step workflow:
+  a five-step workflow:
   1. **Hardware & Backup** — auto-detects the 512 KiB dump in
      `~/rikosd-dumps/`, shows SHA-256/size validation, `Choose…` for another
      backup, read-only `Probe ISP` (JEDEC `85 60 13`, `SR1`, `WP# 0xFE1D`),
@@ -46,16 +46,26 @@ RikOSD includes a GTK4 + libadwaita controller app (`dev.riktek.RikOSD`).
      full-color `24×7` (`288×126 px`) Bank 5 animation; choose `glider`,
      `terminal`, `pulse`, or `custom_gif` (import GIF/PNG), 5 color themes
      with swatches (`linear`, `matrix`, `cyberpunk`, `amber`, `mono`), edit
-     title/badges/status/final hold, optionally sync the Bank 5 OSD palette,
+     title/badges/status/final hold, optionally sync the Bank 5 OSD palette
+     (active Palette 1 `0x54090`, leaving Palette 0 reserved for No-Signal),
      watch the Bank 5 byte budget level bar, `Preview`, `Export GIF`,
      `Dry-Run`, and `Flash Animation…` (writes `0x0F000` + `0x5B000`–`0x5F000`
      and optionally `0x54000`, with live ORIG snapshot, confirmation, read-back
      verification and rollback).
-  3. **Firmware Patches (`manifest.json`)** — toggle verified delta features
+  3. **No-Signal Screen & OSD** — live simulated monitor preview showing the
+     full-screen background color and centered `"NO SIGNAL"` box; 6 one-click
+     presets (`Pure Black + White Text`, `Midnight Obsidian`, `Cool Slate`,
+     `Deep Forest`, `Dark Crimson`, `Stock Blue`), real color pickers for the
+     screen background (`CR6D` via `4:A121 → 4:FF00`), OSD box background, and
+     OSD text color, plus a switch that assigns a dedicated **Palette 0
+     (`0x54060`)** to No-Signal / Power-Saving popups only (leaving normal OSD
+     menus and the boot animation on Palette 1). `Dry-Run` and
+     `Flash No-Signal…`.
+  4. **Firmware Patches (`manifest.json`)** — toggle verified delta features
      (`fix_7e`, `osd_palette_linear`, `no_signal_black`, `caps_expose_hidden`,
      `edid_identity`, `osd_polish`, …), `Check Backup`, `Build & Dry-Run`,
      `Flash Selected…`.
-  4. **Restore, Revert & Activity Log** — pick any `sectors/` directory
+  5. **Restore, Revert & Activity Log** — pick any `sectors/` directory
      (for example `restore-stock-osd/sectors`), `Dry-Run`, `Revert…`, and read
      the live monospace activity log.
 

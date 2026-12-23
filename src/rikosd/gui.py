@@ -561,6 +561,18 @@ class RikosdWindow(Adw.ApplicationWindow):
         save_row.add_suffix(self.save_settings_button)
         settings.add(save_row)
 
+        defaults_row = self._make_action_row(
+            "Restore picture defaults",
+            "Brightness 80%, Contrast 80%, Sharpness 2/4, neutral RGB (50 / 80)",
+            prop=False,
+        )
+        defaults_row.add_prefix(Gtk.Image.new_from_icon_name("edit-undo-symbolic"))
+        self.restore_defaults_button = Gtk.Button(label="Defaults")
+        self.restore_defaults_button.set_valign(Gtk.Align.CENTER)
+        self.restore_defaults_button.connect("clicked", lambda *_: self._reset_picture_defaults())
+        defaults_row.add_suffix(self.restore_defaults_button)
+        settings.add(defaults_row)
+
         self.auto_sync_row = Adw.SwitchRow(
             title="Auto-sync hardware changes",
             subtitle="Poll physical button changes and VCP 0x02 every 2 s",
@@ -1337,6 +1349,30 @@ class RikosdWindow(Adw.ApplicationWindow):
         self._update_pending_status()
         self._schedule_batch_flush(WRITE_BATCH_DELAY_MS)
         self._toast("Queued neutral RGB (50 / 80)", timeout=2)
+
+    def _reset_picture_defaults(self) -> None:
+        if self.monitor is None:
+            self._toast("Monitor is not connected yet")
+            return
+        plan = (
+            (0x10, 80),
+            (0x12, 80),
+            (0x87, 2),
+            (0x16, 50),
+            (0x18, 50),
+            (0x1A, 50),
+            (0x6C, 80),
+            (0x6E, 80),
+            (0x70, 80),
+        )
+        for code, value in plan:
+            if code in self.sliders:
+                self.sliders[code].set_value_local(value)
+            self._batcher.enqueue(code, value)
+            self._batch_meta[code] = (False, False, False)
+        self._update_pending_status()
+        self._schedule_batch_flush(WRITE_BATCH_DELAY_MS)
+        self._toast("Queued picture defaults (80 / 80 / 2, RGB 50 / 80)", timeout=2)
 
     def _refresh_codes(self, codes: list[int]) -> None:
         monitor = self.monitor

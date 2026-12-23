@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sys
 import time
 from dataclasses import dataclass
@@ -356,3 +357,198 @@ def flash_sector_dir(
     if log:
         log(f"ALL {len(todo)} SECTOR(S) VERIFIED")
     return {"ok": True, "dry_run": False, "mock": False, "sectors": summary}
+
+
+# ---------------------------------------------------------------------------
+# No-Signal Screen Background Color & Dedicated No-Signal OSD Palette
+# ---------------------------------------------------------------------------
+
+NO_SIGNAL_PRESETS: dict[str, dict[str, Any]] = {
+    "oled_black": {
+        "label": "Pure Black + White Text",
+        "screen": (0x00, 0x00, 0x00),
+        "osd_bg": (0x00, 0x00, 0x00),
+        "osd_fg": (0xFF, 0xFF, 0xFF),
+    },
+    "midnight": {
+        "label": "Midnight Obsidian",
+        "screen": (0x0D, 0x11, 0x17),
+        "osd_bg": (0x00, 0x00, 0x00),
+        "osd_fg": (0xFF, 0xFF, 0xFF),
+    },
+    "slate": {
+        "label": "Cool Slate",
+        "screen": (0x1E, 0x29, 0x3B),
+        "osd_bg": (0x00, 0x00, 0x00),
+        "osd_fg": (0xFF, 0xFF, 0xFF),
+    },
+    "forest": {
+        "label": "Deep Forest",
+        "screen": (0x05, 0x2E, 0x16),
+        "osd_bg": (0x00, 0x00, 0x00),
+        "osd_fg": (0xFF, 0xFF, 0xFF),
+    },
+    "crimson": {
+        "label": "Dark Crimson",
+        "screen": (0x3B, 0x0A, 0x0A),
+        "osd_bg": (0x00, 0x00, 0x00),
+        "osd_fg": (0xFF, 0xFF, 0xFF),
+    },
+    "stock_blue": {
+        "label": "Stock Blue",
+        "screen": (0x00, 0x00, 0xFF),
+        "osd_bg": (0x3C, 0x5A, 0x96),
+        "osd_fg": (0xFF, 0xFF, 0xFF),
+    },
+}
+
+# Small Bank 0 helper placed at 0:FFD3 (23 B; zero overlap with 0:FF00..0:FFD2 bootanim hook).
+# Calls stock 0:DBB4, then overrides palette to Palette 0 (0x54060) ONLY for popup IDs
+# 0x00, 0x01, 0x02 (No Signal / No Cable / Out of Range) and 0x08 (Power Saving).
+NOSIG_PAL_HELPER_ADDR = 0xFFD3
+NOSIG_PAL_HELPER = bytes([
+    0x12, 0xDB, 0xB4,        # 0:FFD3  LCALL 0xDBB4      (normal window/alpha setup; loads Pal1)
+    0x90, 0xE3, 0x31,        # 0:FFD6  MOV DPTR, #0xE331 (saved popup ID)
+    0xE0,                    # 0:FFD9  MOVX A, @DPTR
+    0xB4, 0x08, 0x02,        # 0:FFDA  CJNE A, #0x08, 0:FFDF
+    0x80, 0x06,              # 0:FFDD  SJMP 0:FFE5       (Power Saving -> Pal0)
+    0xB4, 0x03, 0x00,        # 0:FFDF  CJNE A, #0x03, 0:FFE2 (sets C iff A < 3)
+    0x40, 0x01,              # 0:FFE2  JC 0:FFE5         (0x00/01/02 -> Pal0)
+    0x22,                    # 0:FFE4  RET               (keep Pal1 for all other popups)
+    0x7F, 0x00,              # 0:FFE5  MOV R7, #0x00
+    0x02, 0x0B, 0xE0,        # 0:FFE7  LJMP 0x0BE0       (load Pal0 at 0x54060 & return)
+])
+assert len(NOSIG_PAL_HELPER) == 23 and NOSIG_PAL_HELPER_ADDR + len(NOSIG_PAL_HELPER) <= 0x10000
+
+
+@dataclass
+class NoSignalConfig:
+    screen_rgb: tuple[int, int, int] = (0x00, 0x00, 0x00)
+    osd_override: bool = True
+    osd_bg_rgb: tuple[int, int, int] = (0x00, 0x00, 0x00)
+    osd_fg_rgb: tuple[int, int, int] = (0xFF, 0xFF, 0xFF)
+
+
+def parse_hex_rgb(text: str) -> tuple[int, int, int]:
+    s = text.strip().lstrip("#")
+    if len(s) != 6:
+        raise ValueError(f"Expected 6-digit hex color like #000000, got {text!r}")
+    return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+
+
+def rgb_to_hex(rgb: tuple[int, int, int]) -> str:
+    return f"#{rgb[0]:02X}{rgb[1]:02X}{rgb[2]:02X}"
+
+
+def build_no_signal_palette(
+    osd_bg: tuple[int, int, int] = (0x00, 0x00, 0x00),
+    osd_fg: tuple[int, int, int] = (0xFF, 0xFF, 0xFF),
+) -> bytes:
+    """Build a 48-byte 16-color Palette 0 (0x54060) reserved for No-Signal/Sleep OSD.
+
+    Indices 0 (char/window bg), 4 (outer rounded box & corners), and 6 (inner box
+    fill) use ``osd_bg``; all text/accent indices use ``osd_fg``.
+    """
+    bg_indices = {0, 4, 6}
+    pal = bytearray()
+    for i in range(16):
+        pal.extend(osd_bg if i in bg_indices else osd_fg)
+    assert len(pal) == 48
+    return bytes(pal)
+
+
+def no_signal_sector_addrs(osd_override: bool = True) -> list[int]:
+    addrs = [0x4A000, 0x4F000]
+    if osd_override:
+        addrs.extend([0x0D000, 0x0F000, 0x54000])
+    return sorted(addrs)
+
+
+def package_no_signal_sectors(
+    cfg: NoSignalConfig,
+    backup_bytes: bytes,
+    out_dir: Path,
+    *,
+    live_sectors: dict[int, bytes] | None = None,
+) -> list[int]:
+    """Package 4 KiB orig/new sectors for custom no-signal screen & OSD colors.
+
+    - Screen background color: redirects `4:A121` -> `4:FF00` (14 B) setting exact
+      24-bit RGB `(R7=R, R5=G, R3=B)` via `0:0574` (`CR6D`).
+    - No-signal OSD palette override (`osd_override=True`): writes dedicated
+      Palette 0 (`0x54060`, leaving active Palette 1 `0x54090` untouched!),
+      installs the 23 B `nosig_pal` helper at `0:FFD3` (preserving `0:FF00..0:FFD2`
+      boot animation hook!), and hooks `0:DA19` & `0:D8BF`.
+    - When `osd_override=False`, restores `0:DA19` & `0:D8BF` to `LCALL 0xDBB4`.
+    """
+    if len(backup_bytes) != EXPECTED_SIZE:
+        raise ValueError(f"Expected 512 KiB backup, got {len(backup_bytes)} B")
+
+    sdir = out_dir / "sectors"
+    if sdir.exists():
+        shutil.rmtree(sdir)
+    sdir.mkdir(parents=True, exist_ok=True)
+
+    def get_orig(addr: int) -> bytes:
+        if live_sectors and addr in live_sectors:
+            return live_sectors[addr]
+        return backup_bytes[addr : addr + 4096]
+
+    written: list[int] = []
+
+    def emit(addr: int, orig: bytes, new: bytes) -> None:
+        if orig == new:
+            return
+        (sdir / f"sector_{addr:05x}_orig.bin").write_bytes(orig)
+        (sdir / f"sector_{addr:05x}_new.bin").write_bytes(new)
+        written.append(addr)
+
+    r, g, b = (max(0, min(255, int(c))) for c in cfg.screen_rgb)
+
+    # 1. Bank 4 0x4F000 (4:FF00): exact arbitrary 24-bit RGB CR6D setter (14 B)
+    b4_cave = bytes([
+        0x7F, r,                 # MOV R7, #R
+        0x7D, g,                 # MOV R5, #G
+        0x7B, b,                 # MOV R3, #B
+        0x12, 0x05, 0x74,        # LCALL 0x0574 (CR6D setter)
+        0xD2, 0x00,              # SETB 20h.0
+        0x12, 0x07, 0x6C,        # LCALL 0x076C
+        0x22,                    # RET
+    ])
+    o4f = get_orig(0x4F000)
+    n4f = bytearray(o4f)
+    n4f[0xF00 : 0xF00 + len(b4_cave)] = b4_cave
+    emit(0x4F000, o4f, bytes(n4f))
+
+    # 2. Bank 4 0x4A000 (4:A121): LJMP 0xFF00; NOP; NOP (replaces 5 B stock RGB init)
+    o4a = get_orig(0x4A000)
+    n4a = bytearray(o4a)
+    n4a[0x121:0x126] = bytes([0x02, 0xFF, 0x00, 0x00, 0x00])
+    emit(0x4A000, o4a, bytes(n4a))
+
+    # 3. Dedicated Palette 0 (0x54060) + 0:FFD3 helper + 0:DA19 / 0:D8BF hooks
+    o0d = get_orig(0x0D000)
+    n0d = bytearray(o0d)
+    if cfg.osd_override:
+        call_helper = bytes([0x12, NOSIG_PAL_HELPER_ADDR >> 8, NOSIG_PAL_HELPER_ADDR & 0xFF])
+        n0d[0xA19:0xA1C] = call_helper  # 0:DA19 (popup IDs 0x00, 0x01, 0x02, 0x08)
+        n0d[0x8BF:0x8C2] = call_helper  # 0:D8BF (popup ID 0x05)
+        emit(0x0D000, o0d, bytes(n0d))
+
+        o0f = get_orig(0x0F000)
+        n0f = bytearray(o0f)
+        off = NOSIG_PAL_HELPER_ADDR - 0xF000
+        n0f[off : off + len(NOSIG_PAL_HELPER)] = NOSIG_PAL_HELPER
+        emit(0x0F000, o0f, bytes(n0f))
+
+        o54 = get_orig(0x54000)
+        n54 = bytearray(o54)
+        n54[0x060:0x090] = build_no_signal_palette(cfg.osd_bg_rgb, cfg.osd_fg_rgb)
+        emit(0x54000, o54, bytes(n54))
+    else:
+        stock_call = bytes([0x12, 0xDB, 0xB4])
+        n0d[0xA19:0xA1C] = stock_call
+        n0d[0x8BF:0x8C2] = stock_call
+        emit(0x0D000, o0d, bytes(n0d))
+
+    return sorted(written)

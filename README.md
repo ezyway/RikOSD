@@ -98,9 +98,9 @@ Flatpak bundle (all built into `dist/` with `.sha256` checksums):
 ```bash
 ./scripts/build-release.sh --all       # or individual scripts/build-{deb,appimage,flatpak}.sh
 
-sudo apt install ./dist/rikosd_0.2.0_all.deb
-chmod +x dist/rikosd-0.2.0-x86_64.AppImage && ./dist/rikosd-0.2.0-x86_64.AppImage
-flatpak install --user ./dist/rikosd-0.2.0-x86_64.flatpak
+sudo apt install ./dist/rikosd_0.3.0_all.deb
+chmod +x dist/rikosd-0.3.0-x86_64.AppImage && ./dist/rikosd-0.3.0-x86_64.AppImage
+flatpak install --user ./dist/rikosd-0.3.0-x86_64.flatpak
 ```
 
 The `.deb` installs the udev rule, desktop entry, icon and AppStream metadata.
@@ -111,7 +111,7 @@ for details and caveats.
 
 ### Release bundle
 
-The portable tarball (`dist/rikosd-0.2.0-linux.tar.gz` + `.sha256`) can be run
+The portable tarball (`dist/rikosd-0.3.0-linux.tar.gz` + `.sha256`) can be run
 directly with `./bin/rikosd` or `scripts/install-user.sh` inside the extracted
 directory. The builder checks that no firmware dumps or derived `sectors/` are
 included; `--all` also builds the `.deb`, AppImage and Flatpak:

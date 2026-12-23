@@ -35,6 +35,16 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.3.0" date="2026-12-23">
+      <description>
+        <p>
+          Adds the No-Signal Screen &amp; OSD Studio with arbitrary 24-bit RGB
+          background selection, a dedicated Palette 0 black-background /
+          white-text No-Signal OSD override, CLI support (rikosd fw nosignal),
+          and one-click picture Defaults and Stock Default restore buttons.
+        </p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-23">
       <description>
         <p>

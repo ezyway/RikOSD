@@ -227,9 +227,123 @@ class FirmwarePage:
 
         page.add(g2)
 
-        # ── Step 3: Verified Firmware Patches ──────────────────────────
+        # ── Step 3: No-Signal Screen & OSD Colors ──────────────────────
+        g_ns = Adw.PreferencesGroup()
+        g_ns.set_title("3 · No-Signal Screen &amp; OSD")
+        g_ns.set_description(
+            "Customize the full-screen background color when there is no HDMI signal "
+            "(CR6D at 4:A121) and give the No-Signal / Power-Saving OSD popup its own "
+            "dedicated black-bg / white-text palette (Palette 0 at 0x54060) without "
+            "affecting normal menus."
+        )
+
+        # Live visual mockup of the no-signal screen + centered OSD box
+        ns_prev_row = Adw.PreferencesRow()
+        ns_prev_row.set_activatable(False)
+        ns_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        ns_wrap.set_margin_top(10)
+        ns_wrap.set_margin_bottom(10)
+        ns_wrap.set_margin_start(12)
+        ns_wrap.set_margin_end(12)
+        self._ns_screen_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self._ns_screen_box.set_size_request(-1, 128)
+        self._ns_screen_box.set_halign(Gtk.Align.FILL)
+        self._ns_screen_box.set_valign(Gtk.Align.CENTER)
+        self._ns_osd_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self._ns_osd_box.set_halign(Gtk.Align.CENTER)
+        self._ns_osd_box.set_valign(Gtk.Align.CENTER)
+        self._ns_osd_box.set_vexpand(True)
+        self._ns_osd_lbl = Gtk.Label(label="NO SIGNAL")
+        self._ns_osd_sub = Gtk.Label(label="HDMI-1 · Entering Power Saving")
+        self._ns_osd_box.append(self._ns_osd_lbl)
+        self._ns_osd_box.append(self._ns_osd_sub)
+        self._ns_screen_box.append(self._ns_osd_box)
+        self._ns_css_provider = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(),
+            self._ns_css_provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+        )
+        self._ns_screen_box.set_name("rikosd-nosig-screen")
+        self._ns_osd_box.set_name("rikosd-nosig-osd")
+        ns_wrap.append(self._ns_screen_box)
+        ns_prev_row.set_child(ns_wrap)
+        g_ns.add(ns_prev_row)
+
+        self._ns_preset_keys = list(firmware.NO_SIGNAL_PRESETS.keys())
+        self._ns_preset_row = Adw.ComboRow(title="Preset")
+        self._ns_preset_row.set_model(
+            Gtk.StringList.new([str(firmware.NO_SIGNAL_PRESETS[k]["label"]) for k in self._ns_preset_keys])
+        )
+        self._ns_preset_row.connect("notify::selected", self._on_ns_preset_changed)
+        g_ns.add(self._ns_preset_row)
+
+        def _make_color_btn(rgb: tuple[int, int, int]) -> Gtk.ColorDialogButton:
+            cd = Gtk.ColorDialog()
+            cd.set_with_alpha(False)
+            btn = Gtk.ColorDialogButton(dialog=cd)
+            rgba = Gdk.RGBA()
+            rgba.parse(firmware.rgb_to_hex(rgb))
+            btn.set_rgba(rgba)
+            btn.set_valign(Gtk.Align.CENTER)
+            btn.connect("notify::rgba", lambda *_: self._refresh_ns_preview())
+            return btn
+
+        self._ns_screen_row = Adw.ActionRow(
+            title="No-signal screen background",
+            subtitle="Sets CR6D (R, G, B) via Bank 4 4:A121 → 4:FF00 (replaces stock blue)",
+        )
+        self._ns_screen_row.set_use_markup(False)
+        self._ns_screen_btn = _make_color_btn((0x00, 0x00, 0x00))
+        self._ns_screen_row.add_suffix(self._ns_screen_btn)
+        g_ns.add(self._ns_screen_row)
+
+        self._ns_osd_override = Adw.SwitchRow(
+            title="Custom OSD colors on no-signal screen only",
+            subtitle="Uses unused Palette 0 (0x54060) for No Signal / Power Saving popups; normal menus stay on Palette 1",
+        )
+        self._ns_osd_override.set_active(True)
+        self._ns_osd_override.connect("notify::active", lambda *_: self._refresh_ns_preview())
+        g_ns.add(self._ns_osd_override)
+
+        self._ns_osd_bg_row = Adw.ActionRow(title="No-signal OSD box background", subtitle="Default: #000000 (black)")
+        self._ns_osd_bg_row.set_use_markup(False)
+        self._ns_osd_bg_btn = _make_color_btn((0x00, 0x00, 0x00))
+        self._ns_osd_bg_row.add_suffix(self._ns_osd_bg_btn)
+        g_ns.add(self._ns_osd_bg_row)
+
+        self._ns_osd_fg_row = Adw.ActionRow(title="No-signal OSD text color", subtitle="Default: #FFFFFF (white)")
+        self._ns_osd_fg_row.set_use_markup(False)
+        self._ns_osd_fg_btn = _make_color_btn((0xFF, 0xFF, 0xFF))
+        self._ns_osd_fg_row.add_suffix(self._ns_osd_fg_btn)
+        g_ns.add(self._ns_osd_fg_row)
+
+        ns_act = Adw.ActionRow(
+            title="Apply no-signal theme",
+            subtitle="Snapshots live ORIG sectors automatically before writing",
+        )
+        ns_act.set_use_markup(False)
+        ns_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        ns_box.set_valign(Gtk.Align.CENTER)
+        btn_ns_def = Gtk.Button(label="Stock Default")
+        btn_ns_def.connect("clicked", self._on_ns_stock_default)
+        btn_ns_dry = Gtk.Button(label="Dry-Run")
+        btn_ns_dry.connect("clicked", lambda *_: self._on_flash_nosignal(dry_run=True))
+        btn_ns_flash = Gtk.Button(label="Flash No-Signal…")
+        btn_ns_flash.add_css_class("suggested-action")
+        btn_ns_flash.connect("clicked", lambda *_: self._on_flash_nosignal(dry_run=False))
+        ns_box.append(btn_ns_def)
+        ns_box.append(btn_ns_dry)
+        ns_box.append(btn_ns_flash)
+        ns_act.add_suffix(ns_box)
+        g_ns.add(ns_act)
+        self._refresh_ns_preview()
+
+        page.add(g_ns)
+
+        # ── Step 4: Verified Firmware Patches ──────────────────────────
         g3 = Adw.PreferencesGroup()
-        g3.set_title("3 · Firmware Patches (manifest.json)")
+        g3.set_title("4 · Firmware Patches (manifest.json)")
         g3.set_description(
             "Toggle delta-only patches verified against your local backup SHA-256."
         )
@@ -274,9 +388,9 @@ class FirmwarePage:
 
         page.add(g3)
 
-        # ── Step 4: Restore / Revert & Activity Log ────────────────────
+        # ── Step 5: Restore / Revert & Activity Log ────────────────────
         g4 = Adw.PreferencesGroup()
-        g4.set_title("4 · Restore, Revert &amp; Activity Log")
+        g4.set_title("5 · Restore, Revert &amp; Activity Log")
         g4.set_description("Flash or revert any saved sectors/ folder (e.g. restore-stock-osd/sectors).")
 
         self._restore_row = Adw.ActionRow(title="Sectors folder", subtitle="None selected")
@@ -701,7 +815,151 @@ class FirmwarePage:
             )
 
     # ------------------------------------------------------------------
-    # Step 3 handlers (Manifest patches)
+    # Step 3 handlers (No-Signal Screen & OSD)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _btn_rgb(btn: Gtk.ColorDialogButton) -> tuple[int, int, int]:
+        c = btn.get_rgba()
+        return (
+            max(0, min(255, round(c.red * 255))),
+            max(0, min(255, round(c.green * 255))),
+            max(0, min(255, round(c.blue * 255))),
+        )
+
+    def _on_ns_stock_default(self, *_args) -> None:
+        if "stock_blue" in self._ns_preset_keys:
+            self._ns_preset_row.set_selected(self._ns_preset_keys.index("stock_blue"))
+        self._ns_osd_override.set_active(False)
+        self._refresh_ns_preview()
+        self._toast("Selected stock blue no-signal default (click Flash No-Signal… to apply)")
+
+    def _on_ns_preset_changed(self, *_args) -> None:
+        idx = self._ns_preset_row.get_selected()
+        if idx < 0 or idx >= len(self._ns_preset_keys):
+            return
+        preset = firmware.NO_SIGNAL_PRESETS[self._ns_preset_keys[idx]]
+        for btn, rgb in (
+            (self._ns_screen_btn, preset["screen"]),
+            (self._ns_osd_bg_btn, preset["osd_bg"]),
+            (self._ns_osd_fg_btn, preset["osd_fg"]),
+        ):
+            rgba = Gdk.RGBA()
+            rgba.parse(firmware.rgb_to_hex(rgb))
+            btn.set_rgba(rgba)
+        self._refresh_ns_preview()
+
+    def _refresh_ns_preview(self) -> None:
+        scr = firmware.rgb_to_hex(self._btn_rgb(self._ns_screen_btn))
+        override = self._ns_osd_override.get_active()
+        self._ns_osd_bg_row.set_sensitive(override)
+        self._ns_osd_fg_row.set_sensitive(override)
+        obg = firmware.rgb_to_hex(self._btn_rgb(self._ns_osd_bg_btn)) if override else "#161B22"
+        ofg = firmware.rgb_to_hex(self._btn_rgb(self._ns_osd_fg_btn)) if override else "#00E5A3"
+        border = ofg if override else "#30363D"
+        self._ns_screen_row.set_subtitle(
+            f"Selected: {scr} · Sets CR6D (R, G, B) via Bank 4 4:A121 → 4:FF00"
+        )
+        self._ns_osd_bg_row.set_subtitle(f"Selected: {firmware.rgb_to_hex(self._btn_rgb(self._ns_osd_bg_btn))}")
+        self._ns_osd_fg_row.set_subtitle(f"Selected: {firmware.rgb_to_hex(self._btn_rgb(self._ns_osd_fg_btn))}")
+        css = f"""
+        #rikosd-nosig-screen {{
+            background-color: {scr};
+            border-radius: 10px;
+            border: 1px solid #30363D;
+        }}
+        #rikosd-nosig-osd {{
+            background-color: {obg};
+            color: {ofg};
+            border: 1px solid {border};
+            border-radius: 8px;
+            padding: 12px 24px;
+            font-weight: 700;
+        }}
+        """
+        try:
+            self._ns_css_provider.load_from_string(css)
+        except AttributeError:
+            self._ns_css_provider.load_from_data(css.encode("utf-8"))
+
+    def _current_ns_config(self) -> firmware.NoSignalConfig:
+        return firmware.NoSignalConfig(
+            screen_rgb=self._btn_rgb(self._ns_screen_btn),
+            osd_override=self._ns_osd_override.get_active(),
+            osd_bg_rgb=self._btn_rgb(self._ns_osd_bg_btn),
+            osd_fg_rgb=self._btn_rgb(self._ns_osd_fg_btn),
+        )
+
+    def _on_flash_nosignal(self, *, dry_run: bool) -> None:
+        if not self._backup_path or not self._backup_path.is_file():
+            self._toast("Select a valid 512 KiB backup in Step 1 first.")
+            return
+        cfg = self._current_ns_config()
+        bus = self._bus_num()
+        mock = bool(self.win.mock)
+        bak_path = self._backup_path
+        out_dir = firmware.DEFAULT_DUMP_DIR / "gui-nosignal-build"
+
+        def execute() -> None:
+            def task():
+                bak = bak_path.read_bytes()
+                addrs = firmware.no_signal_sector_addrs(osd_override=cfg.osd_override)
+                live = (
+                    None
+                    if dry_run
+                    else firmware.read_live_sectors(
+                        bus, addrs, backup_fallback=bak, mock=mock, log=self._log
+                    )
+                )
+                written = firmware.package_no_signal_sectors(cfg, bak, out_dir, live_sectors=live)
+                if not written:
+                    return {"msg": "Monitor already matches this no-signal configuration."}
+                res = firmware.flash_sector_dir(
+                    bus,
+                    out_dir / "sectors",
+                    wp_gpio=firmware.DEFAULT_WP_GPIO,
+                    dry_run=dry_run,
+                    mock=mock,
+                    log=self._log,
+                )
+                return {"res": res, "written": written}
+
+            def done(out, err):
+                if err:
+                    self._log(f"No-signal flash error: {err}")
+                    self._toast(f"Error: {err}")
+                    return
+                if out and "msg" in out:
+                    self._log(out["msg"])
+                    self._toast(out["msg"])
+                elif dry_run:
+                    self._toast("No-signal dry-run passed!")
+                else:
+                    self._toast("No-signal theme flashed & verified!")
+
+            self.win.worker.submit(task, done)
+
+        if dry_run:
+            execute()
+        else:
+            scr = firmware.rgb_to_hex(cfg.screen_rgb)
+            obg = firmware.rgb_to_hex(cfg.osd_bg_rgb)
+            ofg = firmware.rgb_to_hex(cfg.osd_fg_rgb)
+            osd_desc = (
+                f"No-Signal OSD box: BG {obg}, Text {ofg} (Palette 0 only — normal menus untouched)"
+                if cfg.osd_override
+                else "No-Signal OSD uses normal Palette 1"
+            )
+            mode = " [MOCK]" if mock else ""
+            self._confirm_flash(
+                f"Flash no-signal theme{mode}?",
+                f"Screen background: {scr}\n{osd_desc}\n"
+                f"Bus: /dev/i2c-{bus} · WP# 0xFE1D · Full read-back verify & SR1 restore.",
+                execute,
+            )
+
+    # ------------------------------------------------------------------
+    # Step 4 handlers (Manifest patches)
     # ------------------------------------------------------------------
 
     def _selected_features(self) -> list[str]:
