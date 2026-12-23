@@ -152,6 +152,8 @@ class SafetyTests(unittest.TestCase):
         keys = [f.key for f in FEATURES]
         self.assertEqual(len(codes), len(set(codes)))
         self.assertEqual(len(keys), len(set(keys)))
+        for feat in FEATURES:
+            self.assertTrue(feat.icon)
 
 
 class CapabilitiesParserTests(unittest.TestCase):

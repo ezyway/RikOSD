@@ -23,6 +23,7 @@ class FeatureSpec:
     declared: bool = True  # observed in the stock capabilities string
     dangerous: bool = False
     danger_note: str = ""
+    icon: str = "emblem-system-symbolic"
     hidden: bool = False
     description: str = ""
 
@@ -51,19 +52,23 @@ FEATURES: tuple[FeatureSpec, ...] = (
     # --- Primary controls -------------------------------------------------
     FeatureSpec(
         0x10, "brightness", "Brightness", "display", "continuous", "%",
+        icon="display-brightness-symbolic",
         description="Backlight brightness (verified writable)",
     ),
     FeatureSpec(
         0x12, "contrast", "Contrast", "display", "continuous", "%",
+        icon="video-display-symbolic",
         description="Display contrast",
     ),
     FeatureSpec(
         0x87, "sharpness", "Sharpness", "display", "continuous", "",
+        icon="applications-graphics-symbolic",
         description="Sharpness level",
     ),
     FeatureSpec(
         0x62, "volume", "Volume", "audio", "continuous", "%",
         declared=False,
+        icon="audio-volume-high-symbolic",
         description="Speaker volume (works, but not listed in capabilities)",
     ),
     FeatureSpec(
@@ -77,38 +82,46 @@ FEATURES: tuple[FeatureSpec, ...] = (
             (0x08, "9300 K"),
             (0x0B, "User 1"),
         ),
+        icon="preferences-color-symbolic",
         description="Picture color preset",
     ),
     FeatureSpec(
         0x0C, "color_temp", "Color temperature", "color", "readonly",
         declared=True, writable=False,
+        icon="preferences-color-symbolic",
         description="Requested color temperature in Kelvin",
     ),
     FeatureSpec(
         0x16, "red_gain", "Red gain", "color", "continuous", "%",
+        icon="preferences-color-symbolic",
         description="White balance red gain",
     ),
     FeatureSpec(
         0x18, "green_gain", "Green gain", "color", "continuous", "%",
+        icon="preferences-color-symbolic",
         description="White balance green gain",
     ),
     FeatureSpec(
         0x1A, "blue_gain", "Blue gain", "color", "continuous", "%",
+        icon="preferences-color-symbolic",
         description="White balance blue gain",
     ),
     FeatureSpec(
         0x6C, "red_black", "Red black level", "color", "continuous", "%",
         declared=False,
+        icon="color-select-symbolic",
         description="Red black level (undeclared, works)",
     ),
     FeatureSpec(
         0x6E, "green_black", "Green black level", "color", "continuous", "%",
         declared=False,
+        icon="color-select-symbolic",
         description="Green black level (undeclared, works)",
     ),
     FeatureSpec(
         0x70, "blue_black", "Blue black level", "color", "continuous", "%",
         declared=False,
+        icon="color-select-symbolic",
         description="Blue black level (undeclared, works)",
     ),
     # --- Device / input ---------------------------------------------------
@@ -129,6 +142,7 @@ FEATURES: tuple[FeatureSpec, ...] = (
             "that may not exist on this monitor. Switching away from the active "
             "input can blank the display until reset."
         ),
+        icon="video-display-symbolic",
         description="Active video input (HDMI-1 is the live mini-HDMI input)",
     ),
     FeatureSpec(
@@ -142,6 +156,7 @@ FEATURES: tuple[FeatureSpec, ...] = (
             (0x0A, "Spanish"),
             (0x0D, "Chinese (Simplified)"),
         ),
+        icon="preferences-desktop-locale-symbolic",
         description="Language of the monitor's built-in OSD",
     ),
     FeatureSpec(
@@ -156,6 +171,7 @@ FEATURES: tuple[FeatureSpec, ...] = (
         dangerous=True,
         danger_note="Changing power mode can blank or power down the display.",
         hidden=False,
+        icon="system-shutdown-symbolic",
         description="Display power management state",
     ),
     FeatureSpec(
@@ -165,6 +181,7 @@ FEATURES: tuple[FeatureSpec, ...] = (
             "Controls the monitor's built-in OSD and physical button events; "
             "not verified on this firmware."
         ),
+        icon="input-keyboard-symbolic",
         description="Built-in OSD and button event state",
     ),
     # --- Identity / read-only firmware facts (info page / raw probing) ----
