@@ -3,6 +3,7 @@ __pycache__/
 .tools/
 .venv/
 build/
+.flatpak-builder/
 dist/
 *.egg-info/
 captures/hud-preview*.png

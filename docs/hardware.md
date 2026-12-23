@@ -65,8 +65,9 @@ by `rikosd info` and `status --all`.
 > risk.
 
 Backup, memory map, `WP#` (`0xFE1D`), `fix_7e`, Linear/GitHub Dark OSD palette,
-EDID/caps upgrades, OSD polish, and the 16-frame full-color `24×7`
-(`288×126 px`) Bank 5 delta-span boot animation are all live-verified; stock
+EDID/caps upgrades, OSD polish, black no-signal/sleep background
+(`no_signal_black`), and the 16-frame full-color `24×7` (`288×126 px`) Bank 5
+delta-span boot animation are all live-verified; stock
 OSD is restored, and dumps/derived `sectors/` stay outside git
 (`~/rikosd-dumps/`). RikOSD ships the **experimental** guarded tooling via
 `rikosd fw` and the GUI **Firmware** tab (dry-run by default, verified backup

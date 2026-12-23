@@ -78,6 +78,14 @@
         "osd_palette_linear_tbl"
       ],
       "description": "Recolor Bank 5 OSD palettes (0x54060 & 0x54090, 96 B) to a Linear/GitHub Dark 16-color theme (#0D1117 obsidian, #161B22 card surface, #00E5A3 emerald-mint, #38BDF8 sky-cyan, #FF5C77 coral, #F0F6FC white). Live on hardware."
+    },
+    {
+      "id": "no_signal_black",
+      "default": false,
+      "groups": [
+        "no_signal_black_bg"
+      ],
+      "description": "Replace the stock bright-blue no-signal / sleep background color with black (Bank 4 0xA122: MOV R3,#FFh -> MOV R3,#00h in the CR6D background-color setter at 4:A121, so RGB becomes 0,0,0 instead of 0,0,255)."
     }
   ],
   "group_order": [
@@ -91,7 +99,8 @@
     "osd_polish_blob6",
     "bootlogo_anim_b5",
     "bootlogo_anim_b0",
-    "osd_palette_linear_tbl"
+    "osd_palette_linear_tbl",
+    "no_signal_black_bg"
   ],
   "groups": {
     "vcp_7e_len": [
@@ -219,6 +228,15 @@
         "sha256_old": "bc61b6af16649901838908bbb55e1c454c9d3682f528e9e5e0ce3af0103dc893",
         "new": "0d1117f0f6fcff5c7710b98138bdf810b981161b227ee7c821262df0f6fcf0f6fcf0f6fcf0f6fcf0f6fcff5c7710b9810d1117f0f6fcff5c7710b98100e5a338bdf8161b227ee7c88b949eff5c7730363d6e7681ff5c7710b98100e5a338bdf8",
         "note": "Bank 5 0x4060-0x40BF: Linear/GitHub Dark palette (#0D1117, #161B22, #00E5A3, #38BDF8)"
+      }
+    ],
+    "no_signal_black_bg": [
+      {
+        "offset": 303394,
+        "length": 1,
+        "sha256_old": "a8100ae6aa1940d0b663bb31cd466142ebbdbd5187131b92d93818987832eb89",
+        "new": "00",
+        "note": "Bank 4 0xA122: immediate FF -> 00 in 4:A121 (MOV R3,#FFh -> #00h), CR6D background RGB 0,0,255 -> 0,0,0"
       }
     ]
   }

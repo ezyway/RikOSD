@@ -17,7 +17,7 @@ Puya `P25Q40`-class 512 KiB SPI flash, JEDEC `85 60 13`).
 | `asm8051.py` | Offline | Two-pass 8051 assembler for small firmware patches (MIT) |
 | `dis8051.py` | Offline | Compact 0-based bank 8051 disassembler (`dis8051.py BACKUP.bin BANK:ADDR [COUNT]`, MIT) |
 | `emu8051.py` | Offline | Minimal 8051 emulator for testing patch code with stubbed firmware calls (MIT) |
-| `manifest.json` | Delta | Delta-only patches (`fix_7e`, `osd_palette_hacker`, `bootlogo_hacker`, `bootlogo_hook`) — new bytes + SHA-256 of originals only |
+| `manifest.json` | Delta | Delta-only patches (`fix_7e`, OSD palettes, boot logos/animation, caps, EDID, OSD polish, `no_signal_black`) — new bytes + SHA-256 of originals only |
 | `rtd_patcher.py` | Offline | Delta-only manifest checker & builder (`manifest.json` stores only new bytes + SHA-256 of expected originals, MIT) |
 | `rtd_isp_read.py` | Live (read-only) | Read-only ISP `0x4A` JEDEC/SR1 reader and double-read flash dumper (20 ms NVIDIA yield, `i2c-bus-N.lock`, `0xEE <- 0x02` exit) |
 | `rtd_isp_write.py` | Live (guarded) | 4 KiB sector writer — **dry-run by default**; requires `--write`, JEDEC `85 60 13`, and explicit `--wp-gpio` (or `--no-wp-gpio`) |

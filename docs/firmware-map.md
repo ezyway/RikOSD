@@ -1,6 +1,6 @@
 # Firmware Memory Map & Prior Art (`RTK 0x1920`)
 
-> **Status (2026-12-23): backup, offline map, `fix_7e`, Linear/GitHub Dark OSD palette, caps/EDID upgrades, OSD polish, stock OSD restored, and 16-frame full-color `24×7` Bank 5 delta-span boot animation all live-verified.**
+> **Status (2026-12-23): backup, offline map, `fix_7e`, Linear/GitHub Dark OSD palette, caps/EDID upgrades, OSD polish, stock OSD restored, black no-signal background, and 16-frame full-color `24×7` Bank 5 delta-span boot animation all live-verified.**
 >
 > No firmware image, OEM bitmap/logo asset, or vendor binary is stored in this
 > repository. All offsets below were measured offline from a verified double-read
@@ -196,6 +196,24 @@ end marker reached). **Bitmaps/PNGs are kept strictly outside this repo.**
 - VCP lookup tables sit right after the palettes: `0x540C8` (`0x14` color
   preset map) and `0x540CF` (`0xCC` language map).
 
+### No-signal / sleep background color (`CR6C` / `CR6D`)
+
+- RTD2660 `CR6C` bit 5 enables background-color register access; `CR6D`
+  (`BGND_COLOR_CTRL`) receives the 8-bit **R, G, B** sequence.
+- `5:A53F` is the hardware background-color setter: it toggles `CR6C` bit 5
+  (via `0:0574`), writes `R7` (R), `R5` (G), `R3` (B) to `CR6D`, then clears
+  bit 5. It is distinct from the OSD palette writer at `5:A602` (which uses
+  `0x6E`/`0x6F`), so palettes and full-screen background are independent.
+- `4:A121` is the **only** caller that writes non-black blue (`7B FF` =
+  `MOV R3,#FFh`; `E4`; `FD`; `FF` = `CLR A` / `MOV R5,A` / `MOV R7,A`; then
+  `LCALL 0574`), producing RGB `(0,0,255)` on `CR6D`. It is reached from the
+  `E6B5` state machine at `4:9FE4` (states `1`, `2`, and `7`, i.e. input
+  search / no-signal / sleep paths).
+- **`no_signal_black` feature:** one-byte delta at Bank 4 `0xA122` (file
+  offset `0x4A122`, raw byte `FF -> 00`) changes the immediate to
+  `MOV R3,#00h`, so the same path writes RGB `(0,0,0)` instead. It leaves the
+  stock OSD palette/foreground colors and boot animation untouched.
+
 ## Bank 1 internal flash driver & Bank 7 data
 
 - **Internal SPI flash driver (Bank 1):** `MOV DPTR, #0xFF60`
@@ -263,6 +281,7 @@ backups stay strictly outside git in `~/rikosd-dumps/`):
 | `osd_polish` | `0x12000`, `0x44000` | Title-case `SHARPNESS`/`CLOCK`/`PHASE` (equal length); blank leftover `MEDION` tiles `0..79` in unused Bank 4 blob #6 (`0x4432B`, crosshair/battery `80..223` untouched) | `VERIFY PASS`; visually confirmed |
 | `bootlogo_anim` | `0x5B000`, `0x0F000` | Initial 4-frame gliding Hacker Emblem animation (`3,423 B` in Bank 5 + `207 B` in Bank 0 `0:FF00`, superseded by `bootlogo_epic` below) | `VERIFY PASS`; visually confirmed live |
 | `osd_palette_linear` | `0x54000` | `0x54060`–`0x540BF` (`96 B`): Linear/GitHub Dark 16-color palette (`#0D1117` obsidian, `#161B22` card, `#00E5A3` emerald-mint, `#38BDF8` sky-cyan, `#FF5C77` coral, `#F0F6FC` white) — supersedes `osd_palette_hacker` | `VERIFY PASS`; live on stock OSD + boot animation |
+| `no_signal_black` | `0x4A000` | `0x4A122`: `FF → 00` (`MOV R3,#FFh` → `#00h` at `4:A121`), so `CR6D` background RGB changes from `0,0,255` to `0,0,0` | `VERIFY PASS`; live no-signal/sleep background now black (stock OSD palette untouched) |
 | `bootlogo_epic` | `0x0F000`, `0x5B000`–`0x5F000` | **16-frame, full-color `24×7` (`288×126 px`, `168` tiles) delta-span VLC boot animation** in Bank 5 (`18,525 B` / `19,968 B`, ~93% of `0x5B000`–`0x5FFFF`): Bank 5 loader/attr/delay helpers (`5:B000`/`5:B060`/`5:B070`), 8-byte stride frame table (`5:B090`), 168-byte per-tile color map (`5:B120`), 16 delta-span VLC frames (`5:B1D0`–`5:FA2C`) played via `0:FF00` (`211 B`). CRT wake-up beam → matrix hex rain → 4-phase Conway Glider → `RikHack 15.6"` type-in → `>HACK` / `RTK::0x1920` badges → `10%→100%` bar → pulsing reticle hold (`~4.18 s` total, dead-center) | `VERIFY PASS`; emulated end-to-end and visually confirmed live |
 | Stock OSD restore | `0x3E000`, `0x3F000`, `0x4A000`, `0x4F000` | Reverted custom menu hooks (`3:E5FA`, `4:AF47`) and tiny Bank 3/4 caves (`3:FF00`, `4:FF00`) back to stock after the Bank 6 `RikOS` experiment below | `VERIFY PASS`; stock OSD menu & DDC/CI healthy |
 

@@ -52,8 +52,9 @@ RikOSD includes a GTK4 + libadwaita controller app (`dev.riktek.RikOSD`).
      and optionally `0x54000`, with live ORIG snapshot, confirmation, read-back
      verification and rollback).
   3. **Firmware Patches (`manifest.json`)** — toggle verified delta features
-     (`fix_7e`, `osd_palette_linear`, `caps_expose_hidden`, `edid_identity`,
-     `osd_polish`, …), `Check Backup`, `Build & Dry-Run`, `Flash Selected…`.
+     (`fix_7e`, `osd_palette_linear`, `no_signal_black`, `caps_expose_hidden`,
+     `edid_identity`, `osd_polish`, …), `Check Backup`, `Build & Dry-Run`,
+     `Flash Selected…`.
   4. **Restore, Revert & Activity Log** — pick any `sectors/` directory
      (for example `restore-stock-osd/sectors`), `Dry-Run`, `Revert…`, and read
      the live monospace activity log.

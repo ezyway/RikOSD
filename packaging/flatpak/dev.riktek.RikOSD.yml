@@ -1,0 +1,44 @@
+app-id: dev.riktek.RikOSD
+runtime: org.gnome.Platform
+runtime-version: "50"
+sdk: org.gnome.Sdk
+command: rikosd
+
+finish-args:
+  # GUI (GTK4 / libadwaita)
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  # DDC/CI over /dev/i2c-* plus experimental SPI ISP access on /dev/i2c-N
+  - --device=all
+  # Config, profiles and ~/rikosd-dumps backups/sectors
+  - --filesystem=home
+
+modules:
+  - name: rikosd
+    buildsystem: simple
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - .git
+          - .github
+          - .tools
+          - .flatpak-builder
+          - dist
+          - build
+          - tests
+    build-commands:
+      - install -d /app/lib/rikosd
+      - cp -a bin src tools assets captures scripts docs packaging README.md LICENSE CONTRIBUTING.md FINDINGS.md pyproject.toml /app/lib/rikosd/
+      - find /app/lib/rikosd -type d -name __pycache__ -prune -exec rm -rf {} +
+      - find /app/lib/rikosd -type f \( -name "*.pyc" -o -name "*.pyo" \) -delete
+      - chmod 0755 /app/lib/rikosd/bin/rikosd
+      - install -d /app/bin
+      - printf '#!/bin/sh\nexec python3 /app/lib/rikosd/bin/rikosd "$@"\n' > /app/bin/rikosd
+      - chmod 0755 /app/bin/rikosd
+      - install -Dm644 packaging/dev.riktek.RikOSD.desktop /app/share/applications/dev.riktek.RikOSD.desktop
+      - install -Dm644 packaging/dev.riktek.RikOSD.metainfo.xml /app/share/metainfo/dev.riktek.RikOSD.metainfo.xml
+      - install -Dm644 assets/rikosd.svg /app/share/icons/hicolor/scalable/apps/dev.riktek.RikOSD.svg
+      - install -Dm644 assets/rikosd-256.png /app/share/icons/hicolor/256x256/apps/dev.riktek.RikOSD.png

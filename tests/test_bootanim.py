@@ -62,6 +62,7 @@ class TestFirmwareBackend(unittest.TestCase):
         ids = {f["id"] for f in m["features"]}
         self.assertIn("fix_7e", ids)
         self.assertIn("osd_palette_linear", ids)
+        self.assertIn("no_signal_black", ids)
 
 
 if __name__ == "__main__":

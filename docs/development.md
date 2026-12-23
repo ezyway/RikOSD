@@ -22,6 +22,22 @@ Manual GUI smoke test:
 ./bin/rikosd --mock gui       # try every page without hardware
 ```
 
+## Packaging checks
+
+```bash
+./scripts/build-release.sh --all                 # tarball, .deb, AppImage, Flatpak
+./scripts/build-deb.sh                           # Linux packages individually
+./scripts/build-appimage.sh                      # uses/downloads appimagetool into .tools/
+./scripts/build-flatpak.sh                       # needs flatpak-builder + GNOME 50 runtime/SDK
+desktop-file-validate packaging/dev.riktek.RikOSD.desktop
+appstreamcli validate --no-net packaging/dev.riktek.RikOSD.metainfo.xml
+```
+
+All package builders keep generated artifacts in `dist/` (ignored by git) and
+enforce the no-firmware-dump / no-`sectors/` leak check. Flatpak builds require
+`flatpak` and `flatpak-builder` plus `org.gnome.Platform//50` and
+`org.gnome.Sdk//50` (or edit `runtime-version` in the manifest).
+
 ## Project layout
 
 ```
@@ -43,11 +59,12 @@ src/rikosd/
   cli.py                   CLI parser and commands
   errors.py                Exception hierarchy
 tests/                     unittest suite
-scripts/                   setup-deps.sh, test.sh, build-release.sh, install-udev.sh,
+scripts/                   setup-deps.sh, test.sh, build-release.sh, build-deb.sh,
+                           build-appimage.sh, build-flatpak.sh, install-udev.sh,
                            install-user.sh, install-gnome-shortcuts.py
 tools/firmware/            Offline 8051/VLC/dump inspectors, delta patcher, guarded ISP tools
-packaging/                 udev rule, .desktop file
-assets/rikosd.svg          App icon
+packaging/                 udev rule, .desktop file, AppStream metainfo, flatpak manifest
+assets/rikosd.svg          Scalable app icon (assets/rikosd-256.png for AppImage/Flatpak)
 docs/                      Guides (installation, CLI, GUI, configuration, hardware, firmware, firmware-map, development)
 docs/screenshots/          GUI screenshots used in the docs
 captures/                  Raw EDID/DDC captures and ddcutil reference output

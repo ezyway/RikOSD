@@ -6,7 +6,7 @@
 > your own risk. All firmware writes are dry-run by default unless explicitly
 > confirmed.
 
-> **Status (2026-12-23): backup, mapping, `fix_7e`, Linear/GitHub Dark OSD palette, caps/EDID upgrades, OSD polish, stock OSD restored, and 16-frame Bank 5 delta-span boot animation all live-verified.**
+> **Status (2026-12-23): backup, mapping, `fix_7e`, Linear/GitHub Dark OSD palette, caps/EDID upgrades, OSD polish, stock OSD restored, black no-signal background, and 16-frame Bank 5 delta-span boot animation all live-verified.**
 > A byte-identical double-read 512 KiB SPI flash backup (`P25Q40`-class, JEDEC
 > `85 60 13`, `SR1=0xFC`, `WP#` GPIO `0xFE1D`) was taken over HDMI ISP slave
 > `0x4A` and is stored **outside git** in `~/rikosd-dumps/` (with an off-device

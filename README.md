@@ -30,8 +30,9 @@ verified hardware.
   with automatic live ORIG snapshots, read-back verification and rollback.
 - **Firmware Lab (experimental)** — guarded backup probe/inspection,
   manifest-driven delta patches (`fix_7e`, OSD palette, EDID/caps, OSD
-  polish) and one-click restore/revert, dry-run by default. Writing flash can
-  damage or brick the monitor; keep a verified 512 KiB backup off-device.
+  polish, black no-signal background) and one-click restore/revert, dry-run by
+  default. Writing flash can damage or brick the monitor; keep a verified
+  512 KiB backup off-device.
 - **Scriptable CLI** — read, write (verified by read-back), adjust, probe and
   watch VCP controls, plus experimental `rikosd fw status|inspect|manifest|bootanim`,
   with JSON output.
@@ -89,15 +90,35 @@ scripts/install-user.sh                # optional: launcher, icon, desktop entry
 scripts/install-gnome-shortcuts.py     # optional: Super+Alt+Arrow hotkeys
 ```
 
+### Linux packages
+
+Release builds include a Debian/Ubuntu `.deb`, a portable x86_64 AppImage and a
+Flatpak bundle (all built into `dist/` with `.sha256` checksums):
+
+```bash
+./scripts/build-release.sh --all       # or individual scripts/build-{deb,appimage,flatpak}.sh
+
+sudo apt install ./dist/rikosd_0.2.0_all.deb
+chmod +x dist/rikosd-0.2.0-x86_64.AppImage && ./dist/rikosd-0.2.0-x86_64.AppImage
+flatpak install --user ./dist/rikosd-0.2.0-x86_64.flatpak
+```
+
+The `.deb` installs the udev rule, desktop entry, icon and AppStream metadata.
+The AppImage needs host Python 3.11+ and PyGObject/GTK 4/libadwaita; the Flatpak
+uses `org.gnome.Platform` and needs `flatpak-builder` to build. See
+[Installation guide](docs/installation.md#packaged-installs-deb-appimage-flatpak)
+for details and caveats.
+
 ### Release bundle
 
-Build a clean portable tarball (`dist/rikosd-0.2.0-linux.tar.gz` + `.sha256`,
-run directly with `./bin/rikosd` or run `scripts/install-user.sh` inside the
-extracted directory). The builder checks that no firmware dumps or derived
-`sectors/` are included:
+The portable tarball (`dist/rikosd-0.2.0-linux.tar.gz` + `.sha256`) can be run
+directly with `./bin/rikosd` or `scripts/install-user.sh` inside the extracted
+directory. The builder checks that no firmware dumps or derived `sectors/` are
+included; `--all` also builds the `.deb`, AppImage and Flatpak:
 
 ```bash
 ./scripts/build-release.sh
+./scripts/build-release.sh --all
 ```
 
 Full details: [Installation guide](docs/installation.md).
@@ -106,7 +127,7 @@ Full details: [Installation guide](docs/installation.md).
 
 | Guide | Contents |
 |---|---|
-| [Installation](docs/installation.md) | Requirements, release bundle, I2C permissions/udev, desktop integration, hotkeys |
+| [Installation](docs/installation.md) | Requirements, `.deb`/AppImage/Flatpak packaging, release bundle, I2C permissions/udev, desktop integration, hotkeys |
 | [CLI reference](docs/cli.md) | Commands, `fw` firmware/boot-animation CLI, exit codes, safety rules, capabilities cache |
 | [GUI guide](docs/gui.md) | Pages (including experimental Firmware Lab & Boot Animation Studio), screenshots, behaviour |
 | [Configuration](docs/configuration.md) | `config.toml` keys, environment variables, runtime files |

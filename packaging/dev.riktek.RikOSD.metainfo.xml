@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.riktek.RikOSD</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>RikOSD</name>
+  <summary>Control a Realtek portable monitor over DDC/CI</summary>
+  <developer id="dev.riktek">
+    <name>RikOSD Contributors</name>
+  </developer>
+  <description>
+    <p>
+      RikOSD is a Linux controller app and scriptable CLI for the Riitek 15.6-inch
+      1080p portable monitor (Realtek RTK scaler). It talks DDC/CI directly to
+      /dev/i2c adapters without requiring external tools.
+    </p>
+    <p>
+      Features include brightness, contrast, sharpness, volume and color controls,
+      EDID and MCCS capabilities inspection, profiles, and optional experimental
+      firmware tooling with a Boot Animation Studio. Firmware writes are dry-run by
+      default, require explicit confirmation, and can damage or brick the monitor
+      if misused; always keep a verified 512 KiB backup off-device.
+    </p>
+  </description>
+  <launchable type="desktop-id">dev.riktek.RikOSD.desktop</launchable>
+  <provides>
+    <binary>rikosd</binary>
+  </provides>
+  <url type="homepage">https://github.com/ezyway/RikOSD</url>
+  <url type="bugtracker">https://github.com/ezyway/RikOSD/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/ezyway/RikOSD/main/docs/screenshots/controls.png</image>
+      <caption>Controller app Controls page</caption>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="0.2.0" date="2026-12-23">
+      <description>
+        <p>
+          Linux controller app with experimental Firmware Lab and Boot Animation
+          Studio, black no-signal background patch, and deb, AppImage and Flatpak
+          packaging.
+        </p>
+      </description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1"/>
+  <categories>
+    <category>Settings</category>
+    <category>HardwareSettings</category>
+  </categories>
+  <keywords>
+    <keyword>monitor</keyword>
+    <keyword>ddc</keyword>
+    <keyword>ddc-ci</keyword>
+    <keyword>brightness</keyword>
+    <keyword>contrast</keyword>
+    <keyword>volume</keyword>
+    <keyword>riitek</keyword>
+    <keyword>portable</keyword>
+  </keywords>
+</component>
