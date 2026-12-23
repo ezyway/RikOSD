@@ -18,25 +18,7 @@ DEFAULTS: dict[str, Any] = {
     "device": {
         "bus": None,
     },
-    "osd": {
-        "monitor": "HDMI-1",
-        "position": "bottom-center",
-        "margin": 64,
-        "hide_after_ms": 1600,
-        "accent": "#5ac8fa",
-        "width": 472,
-    },
     "profiles": {},
-}
-
-_VALID_POSITIONS = {
-    "bottom-center",
-    "bottom-right",
-    "bottom-left",
-    "top-center",
-    "top-left",
-    "top-right",
-    "center",
 }
 
 _PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")
@@ -66,14 +48,6 @@ def runtime_dir() -> Path:
     except OSError:
         pass
     return path
-
-
-def socket_path() -> Path:
-    return runtime_dir() / "osd.sock"
-
-
-def daemon_log_path() -> Path:
-    return runtime_dir() / "osd.log"
 
 
 def bus_lock_path(bus: int) -> Path:
@@ -220,27 +194,6 @@ def load_config(path: str | os.PathLike | None = None, *, strict: bool = False) 
             raise ConfigError(f"Invalid config file {cfg_file}: root must be a table")
         return copy.deepcopy(DEFAULTS)
     cfg = _deep_merge(DEFAULTS, user)
-    osd = cfg.get("osd", {})
-    if osd.get("position") not in _VALID_POSITIONS:
-        if strict:
-            raise ConfigError(
-                f"Invalid osd.position {osd.get('position')!r}; "
-                f"expected one of {sorted(_VALID_POSITIONS)}"
-            )
-        print(
-            f"rikosd: warning: invalid osd.position {osd.get('position')!r}, "
-            "using 'bottom-center'",
-            file=sys.stderr,
-        )
-        osd["position"] = "bottom-center"
-    for key, lo, hi in (("hide_after_ms", 300, 30000), ("margin", 0, 1000), ("width", 320, 720)):
-        val = osd.get(key)
-        if isinstance(val, bool) or not isinstance(val, int) or not (lo <= val <= hi):
-            if strict:
-                raise ConfigError(f"osd.{key} must be an integer in {lo}..{hi}")
-            osd[key] = DEFAULTS["osd"][key]
-    if not isinstance(osd.get("accent"), str):
-        osd["accent"] = DEFAULTS["osd"]["accent"]
     raw_profiles = cfg.get("profiles", {})
     clean_profiles: dict[str, dict[str, Any]] = {}
     if not isinstance(raw_profiles, dict):

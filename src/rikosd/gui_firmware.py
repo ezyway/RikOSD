@@ -1,4 +1,4 @@
-"""GTK4 / libadwaita Firmware Lab & Boot Animation Studio page for RikOSD.
+"""GTK4 / libadwaita Firmware Lab & Boot Animation Studio page for RikOSD (EXPERIMENTAL).
 
 Guided 4-step workflow:
   1. Hardware & Backup      - detect/verify 512 KiB backup, Probe ISP, Inspect, Double-Read
@@ -52,6 +52,15 @@ class FirmwarePage:
     # ------------------------------------------------------------------
 
     def _build(self) -> None:
+        banner = Adw.Banner(
+            title=(
+                "EXPERIMENTAL firmware tools: writing flash can damage or brick the monitor. "
+                "Keep a verified 512 KiB backup; all writes are dry-run by default."
+            )
+        )
+        banner.set_revealed(True)
+        self.widget.append(banner)
+
         page = Adw.PreferencesPage()
         page.set_title("Firmware")
         page.set_icon_name("applications-engineering-symbolic")

@@ -1,14 +1,20 @@
 # Firmware research and backup prep
 
+> **EXPERIMENTAL:** the Firmware Lab, Boot Animation Studio and `rikosd fw`
+> tooling are experimental. Writing SPI flash can damage or brick the monitor.
+> Keep an off-device copy of a verified 512 KiB backup and use these tools at
+> your own risk. All firmware writes are dry-run by default unless explicitly
+> confirmed.
+
 > **Status (2026-12-23): backup, mapping, `fix_7e`, Linear/GitHub Dark OSD palette, caps/EDID upgrades, OSD polish, stock OSD restored, and 16-frame Bank 5 delta-span boot animation all live-verified.**
 > A byte-identical double-read 512 KiB SPI flash backup (`P25Q40`-class, JEDEC
 > `85 60 13`, `SR1=0xFC`, `WP#` GPIO `0xFE1D`) was taken over HDMI ISP slave
 > `0x4A` and is stored **outside git** in `~/rikosd-dumps/` (with an off-device
 > copy). All live reversible patches are verified and protection-restored
 > (`SR1=0xFC`, `WP=0x00`); the full table and `RikOS`/Bank 6 lessons learned
-> live in [Firmware memory map](firmware-map.md). Day-to-day controller/CLI/OSD
-> use is standard DDC/CI; the optional Firmware Lab / `rikosd fw` commands
-> wrap the guarded dry-run-by-default ISP and patch scripts documented in
+> live in [Firmware memory map](firmware-map.md). Day-to-day controller/CLI
+> use is standard DDC/CI; the experimental Firmware Lab / `rikosd fw`
+> commands wrap the guarded dry-run-by-default ISP and patch scripts documented in
 > [Firmware tooling](../tools/firmware/README.md).
 
 ## What is known and unknown
@@ -245,9 +251,8 @@ repo's optional `.tools/` unpack may cover `ddcutil`/`edid-decode`). The
 | 4. Optional change | Only with verified backup + exact board/panel match + checksums + explicit approval | Read-back verification and successful boot; otherwise restore backup |
 | 5. Recovery | Re-enter ISP or use offline flash access; last resort is the community flash-line boot-race technique | Never needed so far; exact board research required before attempting |
 
-RikOSD will stay a standard DDC/CI host-side app; firmware experiments, if
-ever pursued, remain separate from the normal CLI/GUI and require the gates
-above.
+Day-to-day RikOSD use is standard DDC/CI. The optional experimental firmware
+tools remain separate from normal controls and require the gates above.
 
 ## Safety and recovery notes
 

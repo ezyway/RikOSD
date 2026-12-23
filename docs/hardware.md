@@ -44,30 +44,31 @@ by `rikosd info` and `status --all`.
 
 ## Limitations and notes
 
-- The custom OSD is a **host-side overlay**. The monitor's internal
-  OSD/firmware is unchanged; the factory OSD is still what the monitor's own
-  buttons bring up (VCP `0xCA` reports OSD disabled, button events enabled).
+- The monitor's internal OSD/firmware is unchanged; the factory OSD is what
+  the monitor's own buttons bring up (VCP `0xCA` reports OSD disabled, button
+  events enabled).
 - Stock firmware declares only 28 VCPs and the capabilities read is slow
   (~2 s, 10-char fragments), hence the on-disk cache. It also declares
   nonexistent inputs for `0x60`.
 - Volume (`0x62`) and RGB black levels (`0x6C/0x6E/0x70`) work but are absent
   from the advertised capabilities.
-- The OSD overlay needs an X server or XWayland; native Wayland cannot
-  position windows absolutely. The GUI itself works under Wayland.
-- GUI requires GTK 4 + libadwaita; OSD requires GTK 3. CLI-only usage has no
-  GUI dependencies.
+- GUI requires GTK 4 + libadwaita. CLI-only usage has no GUI dependencies.
 - Touchscreen input was not enumerated in the HDMI-only hookup; connect the
   USB touch cable or use a full-feature USB-C connection to inspect it.
 - `/dev/i2c-*` permissions are temporary until the udev rule is installed
   ([Installation](installation.md#permissions)).
 
-## Firmware phase (live-verified 2026-12-23)
+## Firmware phase (experimental, live-verified 2026-12-23)
+
+> **EXPERIMENTAL:** firmware writes can damage or brick the monitor. Keep an
+> off-device copy of a verified 512 KiB backup and use these tools at your own
+> risk.
 
 Backup, memory map, `WP#` (`0xFE1D`), `fix_7e`, Linear/GitHub Dark OSD palette,
 EDID/caps upgrades, OSD polish, and the 16-frame full-color `24×7`
 (`288×126 px`) Bank 5 delta-span boot animation are all live-verified; stock
 OSD is restored, and dumps/derived `sectors/` stay outside git
-(`~/rikosd-dumps/`). RikOSD ships the guarded tooling via
+(`~/rikosd-dumps/`). RikOSD ships the **experimental** guarded tooling via
 `rikosd fw` and the GUI **Firmware** tab (dry-run by default, verified backup
 required, JEDEC `85 60 13`, `WP#` `0xFE1D`, live ORIG verification, read-back
 verify, rollback and `SR1`/`WP#` restore). Details:
@@ -81,6 +82,6 @@ Still useful for completeness:
 2. Keep multiple copies of the verified double-read 512 KiB flash backup.
 3. Treat unverified third-party ISP tools/community images as off-limits for
    flashing on this unit.
-4. Day-to-day controller/OSD use remains standard DDC/CI with no firmware
+4. Day-to-day controller/CLI use remains standard DDC/CI with no firmware
    writes; Boot Animation Studio works in **Bank 5** (Bank 6 execution via
    `0:022C`/`0:1A60` did not run on live hardware).

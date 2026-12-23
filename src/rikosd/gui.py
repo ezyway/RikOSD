@@ -4,7 +4,8 @@ Four pages:
   Controls  - brightness, contrast, sharpness, volume, language
   Color     - color preset, color temperature, RGB gain / black level, shortcuts
   Info      - EDID, controller, firmware, capabilities
-  Explore   - raw VCP read/probe/write, OSD preview cards
+  Explore   - raw VCP read/probe/write
+  Firmware  - experimental Firmware Lab & Boot Animation Studio
 
 All DDC/CI work runs on a single background worker thread so the UI never
 blocks; results are delivered back on the GTK main loop.
@@ -48,7 +49,6 @@ from .features import (  # noqa: E402
     FeatureSpec,
     parse_feature_token,
 )
-from .ipc import show_osd  # noqa: E402
 from .monitor import CONTROL_KEYS, PROFILE_KEYS, Monitor, ProbeResult, Reading  # noqa: E402
 from .protocol import TimingReport, format_hex  # noqa: E402
 
@@ -58,14 +58,6 @@ AUTO_SYNC_KEYS = ("brightness", "contrast", "sharpness", "volume", "color_preset
 AUTO_SYNC_INTERVAL_MS = 2000
 WRITE_BATCH_DELAY_MS = 320
 WRITE_BATCH_RETRY_MS = 40
-
-OSD_SAMPLES = (
-    ("Brightness", "95%", 0.95, "display-brightness-symbolic"),
-    ("Volume", "14%", 0.14, "audio-volume-high-symbolic"),
-    ("Contrast", "100%", 1.0, "video-display-symbolic"),
-    ("Color preset", "User 1", None, "preferences-color-symbolic"),
-    ("Sharpness", "2 / 4", 0.5, "applications-graphics-symbolic"),
-)
 
 
 # ---------------------------------------------------------------------------
@@ -373,14 +365,11 @@ class RikosdWindow(Adw.ApplicationWindow):
         self.debug = debug
         self.config = config
         self.config_path = config_path
-        self.accent = config.get("osd", {}).get("accent", "#5ac8fa")
         self.monitor: Monitor | None = None
         self.worker = Worker()
         self.inc = 100
         self.readings: dict[int, Reading] = {}
         self._combo_guard: set[int] = set()
-        self._osd_cycle_id: int | None = None
-        self._osd_cycle_index = 0
         self._loading_count = 0
         self._auto_sync_id: int | None = None
         self._sync_in_flight = False
@@ -427,11 +416,6 @@ class RikosdWindow(Adw.ApplicationWindow):
         self.refresh_button.set_tooltip_text("Re-read values from the monitor")
         self.refresh_button.connect("clicked", lambda *_: self.reload_all())
         header.pack_end(self.refresh_button)
-
-        self.osd_button = Gtk.Button.new_from_icon_name("dialog-information-symbolic")
-        self.osd_button.set_tooltip_text("Preview the custom OSD")
-        self.osd_button.connect("clicked", lambda *_: self._osd_preview_current())
-        header.pack_end(self.osd_button)
 
         self.banner = Adw.Banner(title="")
         self.banner.set_button_label("Retry")
@@ -915,40 +899,6 @@ class RikosdWindow(Adw.ApplicationWindow):
         list_holder.set_child(scroller)
         sweep_group.add(list_holder)
         page.add(sweep_group)
-
-        # --- OSD preview ---
-        osd_group = Adw.PreferencesGroup()
-        osd_group.set_title("Custom OSD preview")
-        osd_group.set_description(
-            "Pops the RikOSD overlay on the portable monitor (the daemon starts "
-            "automatically)."
-        )
-        osd_row = Gtk.ListBoxRow()
-        osd_row.set_activatable(False)
-        osd_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        osd_box.set_margin_top(10)
-        osd_box.set_margin_bottom(10)
-        osd_box.set_margin_start(12)
-        osd_box.set_margin_end(12)
-        for label, code in (
-            ("Brightness", 0x10),
-            ("Contrast", 0x12),
-            ("Volume", 0x62),
-            ("Sharpness", 0x87),
-            ("Color preset", 0x14),
-        ):
-            btn = Gtk.Button(label=label)
-            btn.add_css_class("pill")
-            btn.connect("clicked", lambda _b, c=code: self._osd_preview_code(c))
-            osd_box.append(btn)
-        cycle = Gtk.Button(label="Cycle demo")
-        cycle.add_css_class("pill")
-        cycle.add_css_class("suggested-action")
-        cycle.connect("clicked", lambda *_: self._cycle_osd())
-        osd_box.append(cycle)
-        osd_row.set_child(osd_box)
-        osd_group.add(osd_row)
-        page.add(osd_group)
         return page
 
     # -- status helpers ----------------------------------------------------
@@ -2010,88 +1960,6 @@ class RikosdWindow(Adw.ApplicationWindow):
             self.write_code_entry.set_text(code)
             self._toast(f"Selected {code} in Raw Read/Write", timeout=1)
 
-    # -- OSD preview -------------------------------------------------------
-    def _osd_preview_current(self) -> None:
-        # Pick a sensible feature for the header button based on visible page.
-        name = self.stack.get_visible_child_name()
-        code = {"color": 0x14, "explore": 0x87}.get(name or "", 0x10)
-        self._osd_preview_code(code)
-
-    def _osd_preview_code(self, code: int) -> None:
-        monitor = self.monitor
-        spec = FEATURES_BY_CODE.get(code)
-        if spec is None:
-            return
-        reading = self.readings.get(code)
-        if reading is not None and reading.ok:
-            fraction = reading.fraction()
-            text = reading.text(color_temp_increment=self.inc)
-        else:
-            samples = {0x10: ("95%", 0.95), 0x12: ("100%", 1.0), 0x62: ("14%", 0.14), 0x87: ("2 / 4", 0.5), 0x14: ("User 1", None)}
-            text, fraction = samples.get(code, ("", None))
-        kwargs: dict[str, Any] = {
-            "title": spec.name,
-            "value_text": text,
-            "fraction": fraction,
-            "icon": spec.icon,
-            "accent": self.accent,
-            "autostart": True,
-        }
-        if monitor is not None and not monitor.mock:
-            kwargs["autostart"] = True
-
-        def task():
-            return show_osd(**kwargs)
-
-        def done(reply: dict[str, Any] | None, error: Exception | None) -> None:
-            if error is not None:
-                self._toast(f"OSD failed: {error}", timeout=4)
-            elif not (reply or {}).get("ok"):
-                self._toast(f"OSD failed: {(reply or {}).get('error', 'unknown error')}", timeout=4)
-
-        self.worker.submit(task, done)
-
-    def _cycle_osd(self) -> None:
-        if self._osd_cycle_id is not None:
-            GLib.source_remove(self._osd_cycle_id)
-            self._osd_cycle_id = None
-        self._osd_cycle_index = 0
-        self._osd_cycle_step()
-
-    def _osd_cycle_step(self) -> bool:
-        cards = OSD_SAMPLES
-        if self._osd_cycle_index >= len(cards):
-            self._osd_cycle_id = None
-            return False
-        title, text, fraction, icon = cards[self._osd_cycle_index]
-        self._osd_cycle_index += 1
-
-        def task():
-            return show_osd(
-                title=title,
-                value_text=text,
-                fraction=fraction,
-                icon=icon,
-                accent=self.accent,
-                timeout_ms=950,
-                autostart=True,
-            )
-
-        def done(reply, error) -> None:
-            if error is not None or not (reply or {}).get("ok"):
-                msg = str(error) if error is not None else (reply or {}).get("error", "unknown error")
-                self._toast(f"OSD failed: {msg}", timeout=4)
-                if self._osd_cycle_id is not None:
-                    GLib.source_remove(self._osd_cycle_id)
-                    self._osd_cycle_id = None
-
-        self.worker.submit(task, done)
-        if self._osd_cycle_index < len(cards):
-            self._osd_cycle_id = GLib.timeout_add(1150, self._osd_cycle_step)
-        else:
-            self._osd_cycle_id = None
-        return False
-
     # -- shutdown ----------------------------------------------------------
     def _on_close(self, *_args) -> bool:
         self._sweep_cancel.set()
@@ -2109,12 +1977,6 @@ class RikosdWindow(Adw.ApplicationWindow):
             except Exception:
                 pass
             self._auto_sync_id = None
-        if self._osd_cycle_id is not None:
-            try:
-                GLib.source_remove(self._osd_cycle_id)
-            except Exception:
-                pass
-            self._osd_cycle_id = None
 
         pending_close = self._batcher.take_batch()
         monitor = self.monitor

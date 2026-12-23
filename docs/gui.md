@@ -17,8 +17,6 @@ RikOSD includes a GTK4 + libadwaita controller app (`dev.riktek.RikOSD`).
 | **Info** | **Explore** |
 | ![Info page](screenshots/info.png) | ![Explore page](screenshots/explore.png) |
 
-![Custom OSD card showing Brightness 95%](screenshots/osd.png)
-
 ## Pages
 
 - **Controls** — brightness, contrast, sharpness and volume sliders with
@@ -36,9 +34,10 @@ RikOSD includes a GTK4 + libadwaita controller app (`dev.riktek.RikOSD`).
 - **Explore** — raw VCP read and probe, raw write behind a confirmation
   dialog (uses `--force`), **full `0x00`–`0xFF` VCP sweep & snapshot diff**
   (progress bar, cancel, pin baseline, export/import JSON, filter unsupported,
-  click row to fill raw read/write), and existing OSD preview buttons.
-- **Firmware** (`rikosd gui --page firmware`) — guarded **Firmware Lab &
-  Boot Animation Studio** with a four-step workflow:
+  click row to fill raw read/write).
+- **Firmware** (`rikosd gui --page firmware`) — **EXPERIMENTAL** guarded
+  **Firmware Lab & Boot Animation Studio** with a prominent warning banner and
+  a four-step workflow:
   1. **Hardware & Backup** — auto-detects the 512 KiB dump in
      `~/rikosd-dumps/`, shows SHA-256/size validation, `Choose…` for another
      backup, read-only `Probe ISP` (JEDEC `85 60 13`, `SR1`, `WP# 0xFE1D`),
@@ -59,6 +58,8 @@ RikOSD includes a GTK4 + libadwaita controller app (`dev.riktek.RikOSD`).
      (for example `restore-stock-osd/sectors`), `Dry-Run`, `Revert…`, and read
      the live monospace activity log.
 
+  Firmware operations are **experimental**: writing flash can damage or brick
+  the monitor, so keep an off-device copy of a verified 512 KiB backup.
   Firmware operations are dry-run unless you pass the explicit confirmation
   dialog; every write verifies JEDEC/WP#, checks live `ORIG` sectors before
   erasing, verifies read-back, and restores `SR1`/`WP#` (soft-reset exit via
@@ -72,7 +73,7 @@ All DDC/CI work runs on one background worker thread. Rapid slider/button/combo
 changes are coalesced into a single batched write (320 ms trailing delay) with
 per-control version guards, so spamming controls updates the UI immediately
 without queuing stale writes or snapping sliders backwards. Uncommitted edits
-flush on close. The header has refresh and OSD buttons, and a footer shows
+flush on close. The header has a refresh button, and a footer shows
 status/spinner. Slider changes are written over DDC/CI and verified by
 read-back.
 
@@ -84,5 +85,4 @@ read-back.
   (`NON_UNIQUE`).
 
 See [Configuration](configuration.md#environment-variables) for all
-environment variables and [Custom OSD](osd.md) for the overlay that backs the
-OSD preview buttons.
+environment variables and [Hardware notes](hardware.md) for verified controls.

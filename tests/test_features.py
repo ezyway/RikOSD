@@ -12,7 +12,6 @@ from rikosd.features import (
     parse_value_for_set,
     safety_reason,
     spec_for,
-    value_fraction,
 )
 from rikosd.mock import MOCK_CAPABILITIES
 
@@ -131,12 +130,6 @@ class DescribeValueTests(unittest.TestCase):
             describe_value(FEATURES_BY_CODE[0xCA], 0x0001),
             "OSD disabled, button events enabled; host power control unsupported",
         )
-
-    def test_fraction(self):
-        self.assertAlmostEqual(value_fraction(FEATURES_BY_CODE[0x10], 95, 100), 0.95)
-        self.assertIsNone(value_fraction(FEATURES_BY_CODE[0x10], 5, 0))
-        self.assertIsNone(value_fraction(FEATURES_BY_CODE[0x14], 5, 11))
-        self.assertEqual(value_fraction(FEATURES_BY_CODE[0x10], 150, 100), 1.0)
 
 
 class SafetyTests(unittest.TestCase):

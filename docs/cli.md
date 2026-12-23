@@ -19,17 +19,16 @@ Global options may be given before or after the subcommand.
 | `info [--raw-caps] [--refresh-caps]` | EDID, controller, firmware, panel facts and parsed capabilities |
 | `status [--all]` | Read all known controls (`--all` adds identity VCPs and undeclared codes) |
 | `get FEATURE [--raw]` | Read one VCP feature (name/alias or hex code) |
-| `set FEATURE VALUE [--force] [--no-verify] [--osd]` | Write one VCP feature, verify by reading back |
-| `adjust FEATURE DELTA [--force] [--no-verify] [--osd]` | Relative change for continuous controls, clamped to range |
+| `set FEATURE VALUE [--force] [--no-verify]` | Write one VCP feature, verify by reading back |
+| `adjust FEATURE DELTA [--force] [--no-verify]` | Relative change for continuous controls, clamped to range |
 | `controls` | List known features, value labels and safety status |
 | `caps` | Read and parse the MCCS capabilities string (always live) |
 | `timing [--raw]` | Query the live DDC/CI timing report (opcode `0x07` → `0x4E`) |
 | `probe [--all] [--attempts N] [--only-supported] [--save PATH] [--diff PATH] [CODES ...]` | Raw read-only probe, full `0x00..0xFF` sweep, snapshot save and diff |
-| `watch [--interval S] [--count N] [--codes ...] [--osd] [--new-control]` | Poll controls, pop the OSD on changes and optionally poll VCP `0x02` |
+| `watch [--interval S] [--count N] [--codes ...] [--new-control]` | Poll controls and optionally poll VCP `0x02` for button events |
 | `profile list \| show \| apply \| save \| delete` | Manage and apply saved scene profiles (`config.toml` + `profiles.json`) |
 | `save` | Send the "save current settings" VCP command |
 | `buses` | List I2C adapters and accessibility |
-| `osd ...` | Control the OSD overlay daemon (`serve`, `ping`, `show`, `notify`, `demo`, `menu`, `hide`, `reload`, `quit`) |
 | `gui [--page controls\|color\|info\|explore\|firmware]` | Launch the GTK4/libadwaita controller app |
 | `fw status` | Read-only ISP probe over DDC ISP `0x4A` (JEDEC, `SR1`, `WP#`) |
 | `fw inspect [BACKUP]` | Offline inspection of a 512 KiB backup dump (banks, EDIDs, caps, FlashDB) |
@@ -54,18 +53,22 @@ VCP codes (`0x10`, `10`). Menu features accept labels or hex values:
 ./bin/rikosd adjust brightness 5       # plain integers are deltas too
 ./bin/rikosd probe 0x10 0xc0 0xf1
 ./bin/rikosd get brightness --json
-./bin/rikosd set brightness 80 --osd   # also pops the custom OSD card
 ./bin/rikosd timing --raw
 ./bin/rikosd probe --all --only-supported --save base.json
 ./bin/rikosd probe --all --diff base.json
-./bin/rikosd watch --osd --new-control
+./bin/rikosd watch --new-control
 ./bin/rikosd profile save night
-./bin/rikosd profile apply night --osd
-./bin/rikosd osd menu                # toggle interactive floating OSD menu
-./bin/rikosd gui --page firmware     # open Firmware Lab directly
+./bin/rikosd profile apply night
+./bin/rikosd gui --page firmware     # open experimental Firmware Lab directly
 ```
 
-## Firmware Lab & Boot Animation Studio (`rikosd fw`)
+## Firmware Lab & Boot Animation Studio (`rikosd fw`) — EXPERIMENTAL
+
+> **Experimental firmware tooling:** writing flash can damage or brick the
+> monitor. Keep an off-device copy of a verified 512 KiB backup and use these
+> commands at your own risk. Every `rikosd fw` command prints an experimental
+> warning to stderr. Never commit firmware dumps, derived `sectors/`, or
+> decoded OEM PNGs.
 
 The `fw` commands wrap the guarded scripts in [`tools/firmware/`](../tools/firmware/README.md).
 They are read-only or dry-run by default and never commit firmware dumps,
@@ -114,7 +117,7 @@ Relevant flags: `--title`, `--badge1`, `--badge2`, `--status`, `--hold-ms`,
 `--import PATH` (for `custom_gif`), `--no-palette-sync`, `--gif PATH`,
 `--backup PATH`, `--out-dir PATH`, `--write`.
 
-The GUI exposes the same workflow in its **Firmware** tab
+The GUI exposes the same experimental workflow in its **Firmware** tab
 (`./bin/rikosd gui --page firmware`, see [GUI guide](gui.md#pages)).
 
 ## Exit codes
@@ -122,7 +125,7 @@ The GUI exposes the same workflow in its **Firmware** tab
 | Code | Meaning |
 |---|---|
 | `0` | Success |
-| `1` | DDC/CI or transport failure (no display, unsupported feature, OSD failure) |
+| `1` | DDC/CI or transport failure (no display, unsupported feature) |
 | `2` | Usage or argument error (bad feature name, value out of range, bad label) |
 | `3` | Refused by a safety rule (use `--force` to override where allowed) |
 
@@ -133,8 +136,8 @@ Writes are blocked with exit code `3` unless `--force` is passed for:
 - **Input source** (`0x60`) — switching can blank the display; the stock
   firmware also advertises nonexistent VGA/DVI/DP/HDMI-2 sources.
 - **Power mode** (`0xD6`) — can blank or sleep the display.
-- **OSD / button control** (`0xCA`) — stock Realtek default `0x0001`
-  (host power control unsupported).
+- **OSD / button control** (`0xCA`) — monitor's built-in OSD/button events;
+  stock Realtek default `0x0001` (host power control unsupported).
 - **Factory reset commands** (`0x04`, `0x05`, `0x06`, `0x08`) — declared
   momentary reset commands.
 - **Color temperature request** (`0x0C`) — treated as read-only.

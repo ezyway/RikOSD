@@ -38,7 +38,6 @@ from .features import (
     parse_feature_token,
     safety_reason,
 )
-from .ipc import osd_message_for_reading, send_message, show_osd, toggle_osd_menu
 from .monitor import CONTROL_KEYS, PROFILE_KEYS, Monitor, Reading
 
 WATCH_DEFAULT_KEYS = ("brightness", "contrast", "volume", "sharpness")
@@ -49,16 +48,15 @@ examples:
   rikosd status                        read all known controls
   rikosd get brightness                read one VCP feature
   rikosd set brightness 80             write a safe control (verified)
-  rikosd adjust brightness -5 --osd    lower by 5 and pop the custom OSD
+  rikosd adjust brightness -5          lower by 5
   rikosd set color_preset "6500 K"     menu features accept labels
   rikosd timing                        query live DDC/CI timing report (0x07)
   rikosd probe --all --save base.json  sweep all VCP codes and save baseline
   rikosd probe --all --diff base.json  spot codes changed by monitor buttons
-  rikosd watch --osd --new-control     watch controls and pop custom OSD
-  rikosd profile apply night --osd     apply a saved scene profile
-  rikosd osd menu                      toggle the interactive floating OSD menu
-  rikosd osd demo                      show sample OSD cards
+  rikosd watch --new-control           watch controls and physical button events
+  rikosd profile apply night           apply a saved scene profile
   rikosd gui                           launch the GTK4 controller app
+  rikosd fw status                     [EXPERIMENTAL] read-only ISP probe
 """
 
 
@@ -109,8 +107,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rikosd",
         description=(
-            "RikOSD - Linux DDC/CI controller and custom OSD for the Riitek "
-            "RTK 0x1920 portable monitor."
+            "RikOSD - Linux DDC/CI controller and (experimental) firmware tools "
+            "for the Riitek RTK 0x1920 portable monitor."
         ),
         epilog=EXAMPLES,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -146,7 +144,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("value", help="value; menu features accept labels (e.g. '6500 K')")
     p.add_argument("--force", action="store_true", help="allow dangerous/unknown/read-only writes")
     p.add_argument("--no-verify", action="store_true", help="do not read back to verify")
-    p.add_argument("--osd", action="store_true", help="pop the custom OSD with the new value")
     p.set_defaults(func=cmd_set)
 
     p = sub.add_parser(
@@ -156,7 +153,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("delta", type=int, help="signed delta, e.g. -5 or +5")
     p.add_argument("--force", action="store_true", help="allow dangerous/unknown controls")
     p.add_argument("--no-verify", action="store_true", help="do not read back to verify")
-    p.add_argument("--osd", action="store_true", help="pop the custom OSD with the new value")
     p.set_defaults(func=cmd_adjust)
 
     p = sub.add_parser("controls", parents=[common], help="list known features and safety rules")
@@ -227,11 +223,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="features to watch (default: brightness contrast volume sharpness)",
     )
     p.add_argument(
-        "--osd",
-        action="store_true",
-        help="pop the custom OSD card when a watched control changes",
-    )
-    p.add_argument(
         "--new-control",
         action="store_true",
         help="also poll VCP 0x02 (new control value) for physical button events",
@@ -253,7 +244,6 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("name", help="profile name")
     pr.add_argument("--force", action="store_true", help="allow dangerous/unknown/read-only writes")
     pr.add_argument("--no-verify", action="store_true", help="do not read back to verify")
-    pr.add_argument("--osd", action="store_true", help="pop the custom OSD with the profile name")
     pr.set_defaults(func=cmd_profile_apply)
 
     pr = prof_sub.add_parser("save", parents=[common], help="save current monitor settings as a profile")
@@ -276,61 +266,6 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("buses", parents=[common], help="list I2C adapters and accessibility")
     p.set_defaults(func=cmd_buses)
 
-    # -- osd ---------------------------------------------------------------
-    p = sub.add_parser(
-        "osd",
-        parents=[common],
-        help="control the custom OSD overlay daemon",
-        description="Control the custom OSD overlay daemon (GTK3 on X11/XWayland).",
-    )
-    osd_sub = p.add_subparsers(dest="osd_command", metavar="SUBCOMMAND")
-    osd_sub.required = True
-
-    o = osd_sub.add_parser("serve", parents=[common], help="run the OSD daemon in the foreground")
-    o.set_defaults(func=cmd_osd_serve)
-
-    o = osd_sub.add_parser("ping", parents=[common], help="check whether the OSD daemon is running")
-    o.set_defaults(func=cmd_osd_ping)
-
-    o = osd_sub.add_parser("show", parents=[common], help="show one custom OSD card")
-    o.add_argument("--title", default="RikOSD", help="title line")
-    o.add_argument("--text", default="", help="value line")
-    o.add_argument("--fraction", type=float, default=None, help="progress bar 0.0..1.0 (omit to hide)")
-    o.add_argument("--icon", default="dialog-information-symbolic", help="icon theme name")
-    o.add_argument("--accent", default=None, help="accent color #rrggbb")
-    o.add_argument("--timeout", type=int, default=None, help="auto-hide after ms (min 250)")
-    o.add_argument("--no-autostart", action="store_true", help="fail if the daemon is not running")
-    o.set_defaults(func=cmd_osd_show)
-
-    o = osd_sub.add_parser(
-        "notify", parents=[common], help="show a feature's current value on the OSD"
-    )
-    o.add_argument("feature", help="feature name or hex code (e.g. brightness, volume)")
-    o.set_defaults(func=cmd_osd_notify)
-
-    o = osd_sub.add_parser("demo", parents=[common], help="cycle sample OSD cards")
-    o.add_argument("--interval", type=float, default=1.15, help="seconds each card stays")
-    o.add_argument("--timeout", type=int, default=1000, help="auto-hide ms per card")
-    o.set_defaults(func=cmd_osd_demo)
-
-    o = osd_sub.add_parser(
-        "menu", parents=[common], help="toggle the interactive floating OSD menu"
-    )
-    menu_mode = o.add_mutually_exclusive_group()
-    menu_mode.add_argument("--open", action="store_true", help="open the menu instead of toggling")
-    menu_mode.add_argument("--close", action="store_true", help="close the menu if open")
-    o.add_argument("--no-autostart", action="store_true", help="fail if the daemon is not running")
-    o.set_defaults(func=cmd_osd_menu)
-
-    o = osd_sub.add_parser("hide", parents=[common], help="hide the OSD immediately")
-    o.set_defaults(func=cmd_osd_hide)
-
-    o = osd_sub.add_parser("reload", parents=[common], help="reload config and reposition the OSD")
-    o.set_defaults(func=cmd_osd_reload)
-
-    o = osd_sub.add_parser("quit", parents=[common], help="stop the OSD daemon")
-    o.set_defaults(func=cmd_osd_quit)
-
     # -- gui ---------------------------------------------------------------
     p = sub.add_parser("gui", parents=[common], help="launch the GTK4/libadwaita controller app")
     p.add_argument(
@@ -340,10 +275,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_gui)
 
-    # -- fw (firmware lab & boot animation studio) -------------------------
+    # -- fw (experimental firmware lab & boot animation studio) ------------
     fw = sub.add_parser(
         "fw",
-        help="guarded firmware inspection, patches and Bank 5 boot animation studio",
+        help="[EXPERIMENTAL] guarded firmware inspection, patches and Boot Animation Studio",
+        description=(
+            "EXPERIMENTAL firmware tooling: writing flash can damage or brick the "
+            "monitor. Keep a verified 512 KiB backup and use at your own risk. "
+            "All writes are dry-run unless explicitly requested."
+        ),
     )
     fw_sub = fw.add_subparsers(dest="fw_cmd", required=True)
 
@@ -421,14 +361,6 @@ def _exit_for_reading(reading: Reading) -> int:
             file=sys.stderr,
         )
     return 1
-
-
-def _show_osd_for_reading(monitor: Monitor, reading: Reading, opts: Options) -> None:
-    accent = opts.config.get("osd", {}).get("accent")
-    kwargs = osd_message_for_reading(reading, monitor, accent=accent)
-    reply = show_osd(**kwargs)
-    if not reply.get("ok"):
-        print(f"rikosd: warning: OSD failed: {reply.get('error', 'unknown error')}", file=sys.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -600,8 +532,6 @@ def cmd_set(args: argparse.Namespace, opts: Options) -> int:
     with _open(opts) as monitor:
         reading = monitor.set(args.feature, args.value, force=args.force, verify=not args.no_verify)
         inc = monitor.color_temp_increment
-        if args.osd and reading.ok:
-            _show_osd_for_reading(monitor, reading, opts)
     if opts.json:
         _print_json(reading.to_dict(color_temp_increment=inc))
     else:
@@ -618,8 +548,6 @@ def cmd_adjust(args: argparse.Namespace, opts: Options) -> int:
             args.feature, args.delta, force=args.force, verify=not args.no_verify
         )
         inc = monitor.color_temp_increment
-        if args.osd and reading.ok:
-            _show_osd_for_reading(monitor, reading, opts)
     if opts.json:
         _print_json(reading.to_dict(color_temp_increment=inc))
     else:
@@ -967,8 +895,6 @@ def cmd_watch(args: argparse.Namespace, opts: Options) -> int:
                                 + ("  [error]" if r.error else ""),
                                 flush=True,
                             )
-                        if args.osd and r.ok:
-                            _show_osd_for_reading(monitor, r, opts)
                 previous = current
                 if args.count and polls >= args.count:
                     break
@@ -1029,18 +955,6 @@ def cmd_profile_apply(args: argparse.Namespace, opts: Options) -> int:
     with _open(opts) as monitor:
         results = monitor.apply_profile(values, force=args.force, verify=not args.no_verify)
         inc = monitor.color_temp_increment
-    if args.osd:
-        changed_count = sum(1 for _, changed in results if changed)
-        detail = name if changed_count else f"{name} (already set)"
-        reply = show_osd(
-            title="Profile",
-            value_text=detail,
-            fraction=None,
-            icon="preferences-desktop-display-symbolic",
-            accent=opts.config.get("osd", {}).get("accent"),
-        )
-        if not reply.get("ok"):
-            print(f"rikosd: warning: OSD failed: {reply.get('error', 'unknown error')}", file=sys.stderr)
     if opts.json:
         _print_json(
             {
@@ -1132,139 +1046,6 @@ def cmd_buses(args: argparse.Namespace, opts: Options) -> int:
     return 0
 
 
-# -- osd commands -----------------------------------------------------------
-
-
-def cmd_osd_serve(args: argparse.Namespace, opts: Options) -> int:
-    from . import osd
-
-    return osd.serve(foreground=True)
-
-
-def cmd_osd_ping(args: argparse.Namespace, opts: Options) -> int:
-    reply = send_message({"cmd": "ping"}, autostart=False)
-    if opts.json:
-        _print_json(reply)
-    elif reply.get("ok"):
-        print(
-            f"OSD daemon running: pid {reply.get('pid')}, version {reply.get('version')}, "
-            f"visible={reply.get('visible')}, socket={reply.get('socket')}"
-        )
-    else:
-        print(f"OSD daemon not running ({reply.get('error', 'no reply')})", file=sys.stderr)
-    return 0 if reply.get("ok") else 1
-
-
-def cmd_osd_show(args: argparse.Namespace, opts: Options) -> int:
-    reply = show_osd(
-        title=args.title,
-        value_text=args.text,
-        fraction=args.fraction,
-        icon=args.icon,
-        accent=args.accent,
-        timeout_ms=args.timeout,
-        autostart=not args.no_autostart,
-    )
-    if opts.json:
-        _print_json(reply)
-    elif reply.get("ok"):
-        print("OSD shown.")
-    else:
-        print(f"rikosd: OSD failed: {reply.get('error', 'unknown error')}", file=sys.stderr)
-    return 0 if reply.get("ok") else 1
-
-
-def cmd_osd_notify(args: argparse.Namespace, opts: Options) -> int:
-    with _open(opts) as monitor:
-        reading = monitor.read(args.feature)
-        if not reading.ok:
-            return _exit_for_reading(reading)
-        inc = monitor.color_temp_increment
-        _show_osd_for_reading(monitor, reading, opts)
-    if opts.json:
-        _print_json({"ok": True, "reading": reading.to_dict(color_temp_increment=inc)})
-    else:
-        print(f"OSD: {reading.name} = {reading.text(color_temp_increment=inc)}")
-    return 0
-
-
-def cmd_osd_demo(args: argparse.Namespace, opts: Options) -> int:
-    accent = opts.config.get("osd", {}).get("accent")
-    cards = [
-        ("Brightness", "95%", 0.95, "display-brightness-symbolic"),
-        ("Volume", "14%", 0.14, "audio-volume-high-symbolic"),
-        ("Contrast", "100%", 1.0, "video-display-symbolic"),
-        ("Color preset", "User 1", None, "preferences-color-symbolic"),
-        ("Sharpness", "2 / 4", 0.5, "applications-graphics-symbolic"),
-    ]
-    for title, text, fraction, icon in cards:
-        reply = show_osd(
-            title=title,
-            value_text=text,
-            fraction=fraction,
-            icon=icon,
-            accent=accent,
-            timeout_ms=args.timeout,
-        )
-        if not reply.get("ok"):
-            print(f"rikosd: OSD failed: {reply.get('error', 'unknown error')}", file=sys.stderr)
-            return 1
-        print(f"OSD: {title} = {text}", flush=True)
-        time.sleep(max(0.2, args.interval))
-    return 0
-
-
-def cmd_osd_menu(args: argparse.Namespace, opts: Options) -> int:
-    action = "open" if args.open else ("close" if args.close else "toggle")
-    reply = toggle_osd_menu(
-        action=action,
-        mock=opts.mock,
-        bus=opts.bus,
-        autostart=not args.no_autostart,
-    )
-    if opts.json:
-        _print_json(reply)
-    elif reply.get("ok"):
-        state = "open" if reply.get("menu_visible") else "closed"
-        print(f"OSD menu {state}.")
-    else:
-        print(f"rikosd: OSD menu failed: {reply.get('error', 'unknown error')}", file=sys.stderr)
-    return 0 if reply.get("ok") else 1
-
-
-def cmd_osd_hide(args: argparse.Namespace, opts: Options) -> int:
-    reply = send_message({"cmd": "hide"}, autostart=False)
-    if opts.json:
-        _print_json(reply)
-    elif reply.get("ok"):
-        print("OSD hidden.")
-    else:
-        print(f"rikosd: {reply.get('error', 'OSD daemon is not running')}", file=sys.stderr)
-    return 0 if reply.get("ok") else 1
-
-
-def cmd_osd_reload(args: argparse.Namespace, opts: Options) -> int:
-    reply = send_message({"cmd": "reload"}, autostart=False)
-    if opts.json:
-        _print_json(reply)
-    elif reply.get("ok"):
-        print(f"OSD config reloaded: {json.dumps(reply.get('config', {}))}")
-    else:
-        print(f"rikosd: {reply.get('error', 'OSD daemon is not running')}", file=sys.stderr)
-    return 0 if reply.get("ok") else 1
-
-
-def cmd_osd_quit(args: argparse.Namespace, opts: Options) -> int:
-    reply = send_message({"cmd": "quit"}, autostart=False)
-    if opts.json:
-        _print_json(reply)
-    elif reply.get("ok"):
-        print("OSD daemon stopped.")
-    else:
-        print(f"rikosd: {reply.get('error', 'OSD daemon is not running')}", file=sys.stderr)
-    return 0 if reply.get("ok") else 1
-
-
 def cmd_gui(args: argparse.Namespace, opts: Options) -> int:
     import os
 
@@ -1287,7 +1068,14 @@ def _fw_bus(opts: Options) -> int:
     return resolve_bus(None, opts.config) if not opts.mock else 9
 
 
+def _fw_notice() -> None:
+    from . import firmware
+
+    print(f"rikosd: [EXPERIMENTAL] {firmware.EXPERIMENTAL_NOTICE}", file=sys.stderr)
+
+
 def cmd_fw_status(args: argparse.Namespace, opts: Options) -> int:
+    _fw_notice()
     from . import firmware
 
     st = firmware.probe_isp(_fw_bus(opts), mock=opts.mock)
@@ -1312,6 +1100,7 @@ def cmd_fw_status(args: argparse.Namespace, opts: Options) -> int:
 
 
 def cmd_fw_inspect(args: argparse.Namespace, opts: Options) -> int:
+    _fw_notice()
     from . import firmware
 
     bak = Path(args.backup).expanduser() if args.backup else firmware.find_default_backup()
@@ -1332,6 +1121,7 @@ def cmd_fw_inspect(args: argparse.Namespace, opts: Options) -> int:
 
 
 def cmd_fw_manifest(args: argparse.Namespace, opts: Options) -> int:
+    _fw_notice()
     from . import firmware
 
     m = firmware.load_manifest()
@@ -1346,6 +1136,7 @@ def cmd_fw_manifest(args: argparse.Namespace, opts: Options) -> int:
 
 
 def cmd_fw_bootanim(args: argparse.Namespace, opts: Options) -> int:
+    _fw_notice()
     from . import bootanim, firmware
 
     cfg = bootanim.BootAnimConfig(

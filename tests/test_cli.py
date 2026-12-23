@@ -351,25 +351,6 @@ class WriteCommandTests(CliTestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(data["value"], 40)
 
-    def test_set_with_osd(self):
-        with mock.patch("rikosd.cli.show_osd", return_value={"ok": True}) as show:
-            code, out, err = self.run_cli("--mock", "set", "brightness", "80", "--osd")
-        self.assertEqual(code, 0, err)
-        self.assertIn("80%", out)
-        show.assert_called_once_with(
-            title="Brightness",
-            value_text="80%",
-            fraction=0.8,
-            icon="display-brightness-symbolic",
-            accent="#5ac8fa",
-        )
-
-    def test_set_with_osd_failure_warns_but_succeeds(self):
-        with mock.patch("rikosd.cli.show_osd", return_value={"ok": False, "error": "daemon down"}):
-            code, out, err = self.run_cli("--mock", "set", "brightness", "80", "--osd")
-        self.assertEqual(code, 0)
-        self.assertIn("warning: OSD failed: daemon down", err)
-
     def test_adjust(self):
         code, out, err = self.run_cli("--mock", "adjust", "brightness", "-5")
         self.assertEqual(code, 0, err)
@@ -407,19 +388,6 @@ class WriteCommandTests(CliTestCase):
             with self.assertRaises(SystemExit) as ctx:
                 cli.main(["--mock", "adjust", "brightness", "abc"])
         self.assertEqual(ctx.exception.code, 2)
-
-    def test_adjust_with_osd(self):
-        with mock.patch("rikosd.cli.show_osd", return_value={"ok": True}) as show:
-            code, out, err = self.run_cli("--mock", "adjust", "brightness", "-5", "--osd")
-        self.assertEqual(code, 0, err)
-        self.assertIn("90%", out)
-        show.assert_called_once_with(
-            title="Brightness",
-            value_text="90%",
-            fraction=0.9,
-            icon="display-brightness-symbolic",
-            accent="#5ac8fa",
-        )
 
     def test_save(self):
         code, out, err = self.run_cli("--mock", "save")
@@ -575,182 +543,6 @@ class MetadataCommandTests(CliTestCase):
         self.assertIn("No I2C adapters found", out)
 
 
-class OsdCommandTests(CliTestCase):
-    def test_ping_no_daemon_real_path(self):
-        code, out, err = self.run_cli("osd", "ping")
-        self.assertEqual(code, 1)
-        self.assertEqual(out, "")
-        self.assertIn("OSD daemon not running", err)
-
-        code, data, err = self.run_json("osd", "ping", "--json")
-        self.assertEqual(code, 1)
-        self.assertFalse(data["ok"])
-        self.assertEqual(data["error"], "OSD daemon is not running")
-
-    def test_ping_with_reply(self):
-        reply = {"ok": True, "pid": 123, "version": "0.1.0", "visible": False, "socket": "/run/user/1000/rikosd/osd.sock"}
-        with mock.patch("rikosd.cli.send_message", return_value=reply) as send:
-            code, out, err = self.run_cli("osd", "ping")
-        self.assertEqual(code, 0, err)
-        send.assert_called_once_with({"cmd": "ping"}, autostart=False)
-        self.assertEqual(
-            out.strip(),
-            "OSD daemon running: pid 123, version 0.1.0, visible=False, socket=/run/user/1000/rikosd/osd.sock",
-        )
-        with mock.patch("rikosd.cli.send_message", return_value=reply):
-            code, data, err = self.run_json("osd", "ping", "--json")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(data, reply)
-
-    def test_show(self):
-        with mock.patch("rikosd.cli.show_osd", return_value={"ok": True}) as show:
-            code, out, err = self.run_cli(
-                "osd", "show", "--title", "Hello", "--text", "World",
-                "--fraction", "0.5", "--icon", "dialog-information-symbolic",
-                "--accent", "#ff9f0a", "--timeout", "500", "--no-autostart",
-            )
-        self.assertEqual(code, 0, err)
-        self.assertEqual(out.strip(), "OSD shown.")
-        show.assert_called_once_with(
-            title="Hello",
-            value_text="World",
-            fraction=0.5,
-            icon="dialog-information-symbolic",
-            accent="#ff9f0a",
-            timeout_ms=500,
-            autostart=False,
-        )
-
-        with mock.patch("rikosd.cli.show_osd", return_value={"ok": True, "visible": True}):
-            code, data, err = self.run_json("osd", "show", "--json")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(data, {"ok": True, "visible": True})
-        with mock.patch("rikosd.cli.show_osd", return_value={"ok": False, "error": "boom"}):
-            code, out, err = self.run_cli("osd", "show")
-        self.assertEqual(code, 1)
-        self.assertEqual(out, "")
-        self.assertIn("rikosd: OSD failed: boom", err)
-
-    def test_notify(self):
-        with mock.patch("rikosd.cli.show_osd", return_value={"ok": True}) as show:
-            code, out, err = self.run_cli("--mock", "osd", "notify", "volume")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(out.strip(), "OSD: Volume = 14%")
-        show.assert_called_once_with(
-            title="Volume",
-            value_text="14%",
-            fraction=0.14,
-            icon="audio-volume-high-symbolic",
-            accent="#5ac8fa",
-        )
-
-        with mock.patch("rikosd.cli.show_osd", return_value={"ok": True}):
-            code, data, err = self.run_json("--mock", "osd", "notify", "color_preset", "--json")
-        self.assertEqual(code, 0, err)
-        self.assertTrue(data["ok"])
-        self.assertEqual(data["reading"]["text"], "User 1")
-        self.assertIn("6e 88 02", data["reading"]["raw"])
-
-        with mock.patch("rikosd.cli.show_osd", return_value={"ok": True}) as show:
-            code, out, err = self.run_cli("--mock", "osd", "notify", "0x74")
-        self.assertEqual(code, 1)
-        self.assertIn("not supported", err)
-        show.assert_not_called()
-
-    def test_notify_uses_config_accent(self):
-        self.config_file.write_text('[osd]\naccent = "#ff9f0a"\n')
-        with mock.patch("rikosd.cli.show_osd", return_value={"ok": True}) as show:
-            code, out, err = self.run_cli("--mock", "osd", "notify", "brightness")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(show.call_args.kwargs["accent"], "#ff9f0a")
-
-    def test_demo(self):
-        with mock.patch("rikosd.cli.show_osd", return_value={"ok": True}) as show:
-            with mock.patch("rikosd.cli.time.sleep") as sleep:
-                code, out, err = self.run_cli("--mock", "osd", "demo")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(show.call_count, 5)
-        titles = [call.kwargs["title"] for call in show.call_args_list]
-        self.assertEqual(titles, ["Brightness", "Volume", "Contrast", "Color preset", "Sharpness"])
-        self.assertEqual(show.call_args_list[0].kwargs["value_text"], "95%")
-        self.assertAlmostEqual(show.call_args_list[0].kwargs["fraction"], 0.95)
-        self.assertIsNone(show.call_args_list[3].kwargs["fraction"])
-        self.assertEqual(show.call_args_list[0].kwargs["accent"], "#5ac8fa")
-        self.assertEqual(sleep.call_count, 5)
-        sleep.assert_called_with(1.15)
-        self.assertIn("OSD: Brightness = 95%", out)
-        self.assertIn("OSD: Color preset = User 1", out)
-
-    def test_demo_custom_config_and_failure(self):
-        self.config_file.write_text('[osd]\naccent = "#00ff88"\n')
-        with mock.patch("rikosd.cli.show_osd", return_value={"ok": True}) as show:
-            with mock.patch("rikosd.cli.time.sleep"):
-                code, out, err = self.run_cli("--mock", "--config", str(self.config_file), "osd", "demo", "--interval", "0.5", "--timeout", "700")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(show.call_args.kwargs["accent"], "#00ff88")
-        self.assertEqual(show.call_args.kwargs["timeout_ms"], 700)
-
-        replies = [{"ok": True}, {"ok": False, "error": "daemon down"}]
-        with mock.patch("rikosd.cli.show_osd", side_effect=replies):
-            with mock.patch("rikosd.cli.time.sleep"):
-                code, out, err = self.run_cli("--mock", "osd", "demo")
-        self.assertEqual(code, 1)
-        self.assertIn("OSD failed: daemon down", err)
-        self.assertNotIn("Contrast", out)
-
-    def test_hide_reload_quit(self):
-        for sub, reply, expected_out in (
-            ("hide", {"ok": True, "visible": False}, "OSD hidden."),
-            ("reload", {"ok": True, "config": {"accent": "#5ac8fa"}}, 'OSD config reloaded: {"accent": "#5ac8fa"}'),
-            ("quit", {"ok": True, "bye": True}, "OSD daemon stopped."),
-        ):
-            with mock.patch("rikosd.cli.send_message", return_value=reply) as send:
-                code, out, err = self.run_cli("osd", sub)
-            self.assertEqual(code, 0, err)
-            self.assertEqual(out.strip(), expected_out, sub)
-            send.assert_called_once_with({"cmd": sub}, autostart=False)
-
-            with mock.patch("rikosd.cli.send_message", return_value=reply):
-                code, data, err = self.run_json("osd", sub, "--json")
-            self.assertEqual(code, 0, err)
-            self.assertEqual(data, reply)
-
-            with mock.patch("rikosd.cli.send_message", return_value={"ok": False, "error": "OSD daemon is not running"}):
-                code, out, err = self.run_cli("osd", sub)
-            self.assertEqual(code, 1)
-            self.assertEqual(out, "")
-            self.assertIn("OSD daemon is not running", err)
-
-    def test_hide_no_daemon_real_path(self):
-        code, out, err = self.run_cli("osd", "hide")
-        self.assertEqual(code, 1)
-        self.assertIn("OSD daemon is not running", err)
-
-    def test_osd_menu(self):
-        with mock.patch("rikosd.cli.toggle_osd_menu", return_value={"ok": True, "menu_visible": True}) as tog:
-            code, out, err = self.run_cli("--mock", "--bus", "9", "osd", "menu")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(out.strip(), "OSD menu open.")
-        tog.assert_called_once_with(action="toggle", mock=True, bus=9, autostart=True)
-
-        with mock.patch("rikosd.cli.toggle_osd_menu", return_value={"ok": True, "menu_visible": False}) as tog:
-            code, out, err = self.run_cli("osd", "menu", "--close", "--no-autostart")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(out.strip(), "OSD menu closed.")
-        tog.assert_called_once_with(action="close", mock=False, bus=None, autostart=False)
-
-        with mock.patch("rikosd.cli.toggle_osd_menu", return_value={"ok": True, "menu_visible": True}) as tog:
-            code, data, err = self.run_json("osd", "menu", "--open", "--json")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(data, {"ok": True, "menu_visible": True})
-        tog.assert_called_once_with(action="open", mock=False, bus=None, autostart=True)
-
-        with mock.patch("rikosd.cli.toggle_osd_menu", return_value={"ok": False, "error": "no display"}):
-            code, out, err = self.run_cli("osd", "menu")
-        self.assertEqual(code, 1)
-        self.assertIn("OSD menu failed: no display", err)
-
-
 class Tier0CommandTests(CliTestCase):
     def test_timing_text_raw_and_json(self):
         code, out, err = self.run_cli("--mock", "timing", "--raw")
@@ -815,7 +607,7 @@ class Tier0CommandTests(CliTestCase):
         code, _out, err = self.run_cli("--mock", "probe", "--attempts", "0")
         self.assertEqual(code, 2)
 
-    def test_watch_osd_and_new_control(self):
+    def test_watch_new_control(self):
         # First poll returns initial snapshot (brightness=95, 0x02=1); second changes brightness to 80 & 0x02=2.
         from rikosd.features import FEATURES_BY_CODE
         from rikosd.monitor import Reading
@@ -830,17 +622,13 @@ class Tier0CommandTests(CliTestCase):
         }
         with mock.patch("rikosd.cli.time.sleep", return_value=None):
             with mock.patch("rikosd.monitor.Monitor.snapshot", side_effect=[snap1, snap2]):
-                with mock.patch("rikosd.cli.show_osd", return_value={"ok": True}) as show:
-                    code, out, err = self.run_cli(
-                        "--mock", "watch", "--interval", "0.01", "--count", "1",
-                        "--codes", "brightness", "--osd", "--new-control",
-                    )
+                code, out, err = self.run_cli(
+                    "--mock", "watch", "--interval", "0.01", "--count", "1",
+                    "--codes", "brightness", "--new-control",
+                )
         self.assertEqual(code, 0, err)
         self.assertIn("95% -> 80%", out)
         self.assertIn("New control value(s) present", out)
-        self.assertEqual(show.call_count, 2)
-        self.assertEqual(show.call_args_list[0].kwargs["title"], "Brightness")
-        self.assertEqual(show.call_args_list[0].kwargs["value_text"], "80%")
 
     def test_profile_lifecycle(self):
         code, out, err = self.run_cli("--mock", "--config", str(self.config_file), "profile", "list")
@@ -869,14 +657,11 @@ class Tier0CommandTests(CliTestCase):
         self.assertIn("brightness", out)
         self.assertIn("User 1", out)
 
-        with mock.patch("rikosd.cli.show_osd", return_value={"ok": True}) as show:
-            code, out, err = self.run_cli(
-                "--mock", "--config", str(self.config_file), "profile", "apply", "desk", "--osd"
-            )
+        code, out, err = self.run_cli(
+            "--mock", "--config", str(self.config_file), "profile", "apply", "desk"
+        )
         self.assertEqual(code, 0, err)
         self.assertIn("Applied profile desk", out)
-        show.assert_called_once()
-        self.assertEqual(show.call_args.kwargs["title"], "Profile")
 
         # Safety check: config profile with input_source is blocked without --force.
         self.config_file.write_text('[profiles.risky]\ninput_source = "HDMI-2"\n')
@@ -900,7 +685,7 @@ class Tier0CommandTests(CliTestCase):
 class GuiCommandTests(CliTestCase):
     @unittest.skipUnless(HAS_GUI, "GTK4/libadwaita not available")
     def test_gui_forwards_options(self):
-        self.config_file.write_text('[osd]\nwidth = 500\n')
+        self.config_file.write_text('[device]\nbus = 7\n')
         with mock.patch("rikosd.gui.run", return_value=7) as run:
             code, out, err = self.run_cli(
                 "--mock", "--bus", "9", "--debug", "--config", str(self.config_file), "gui"
@@ -913,7 +698,7 @@ class GuiCommandTests(CliTestCase):
         self.assertEqual(kwargs["bus"], 9)
         self.assertTrue(kwargs["mock"])
         self.assertTrue(kwargs["debug"])
-        self.assertEqual(kwargs["config"]["osd"]["width"], 500)
+        self.assertEqual(kwargs["config"]["device"]["bus"], 7)
         self.assertEqual(kwargs["config_path"], str(self.config_file))
 
 

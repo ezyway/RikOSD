@@ -2,8 +2,8 @@
 
 The state mirrors values captured live from the real monitor (see captures/).
 It speaks the same wire protocol as the real device so the whole stack
-(protocol, device, monitor, CLI, OSD and GUI) can be exercised without
-hardware or I2C permissions.
+(protocol, device, monitor, CLI and GUI) can be exercised without hardware or
+I2C permissions.
 """
 
 from __future__ import annotations

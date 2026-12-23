@@ -5,12 +5,18 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![Platform: Linux](https://img.shields.io/badge/platform-Linux-lightgrey.svg)](docs/installation.md#requirements)
 
-RikOSD is a Linux controller app, scriptable CLI and custom OSD overlay for
-the **Riitek 15.6" 1080p portable monitor** (EDID `RTK` / product `0x1920`,
-stock Realtek scaler firmware). It talks DDC/CI directly to `/dev/i2c-N` — no
-`ddcutil` required at runtime. It also includes an optional, guarded
-**Firmware Lab & Boot Animation Studio** for backing up, patching and
-designing Bank 5 boot animations on verified hardware.
+RikOSD is a Linux controller app and scriptable CLI for the **Riitek 15.6"
+1080p portable monitor** (EDID `RTK` / product `0x1920`, stock Realtek scaler
+firmware). It talks DDC/CI directly to `/dev/i2c-N` — no `ddcutil` required at
+runtime. It also includes an optional, guarded **Firmware Lab & Boot Animation
+Studio** for backing up, patching and designing Bank 5 boot animations on
+verified hardware.
+
+> **Experimental firmware warning:** the Firmware Lab, Boot Animation Studio
+> and `rikosd fw` commands are experimental. Writing SPI flash can damage or
+> brick the monitor. Keep an off-device copy of a verified 512 KiB backup and
+> use these tools at your own risk. All firmware writes are dry-run by
+> default unless explicitly confirmed.
 
 <img src="docs/screenshots/controls.png" width="560" alt="RikOSD Controls page showing brightness, contrast, sharpness and volume sliders">
 
@@ -18,18 +24,17 @@ designing Bank 5 boot animations on verified hardware.
 
 - **GTK4 / libadwaita controller app** — Controls, Color, Info, Explore and
   Firmware pages with live sliders, presets and raw VCP read/probe/write.
-- **Boot Animation Studio** — design 16-frame full-color `24×7` (`288×126 px`)
-  Bank 5 boot animations (4 styles × 5 themes, custom GIF/PNG import, live
-  playback, PNG/GIF preview, byte budget) and flash them with automatic live
-  ORIG snapshots, read-back verification and rollback.
-- **Firmware Lab** — safe backup probe/inspection, manifest-driven delta
-  patches (`fix_7e`, OSD palette, EDID/caps, OSD polish) and one-click
-  restore/revert, dry-run by default.
+- **Boot Animation Studio (experimental)** — design 16-frame full-color
+  `24×7` (`288×126 px`) Bank 5 boot animations (4 styles × 5 themes, custom
+  GIF/PNG import, live playback, PNG/GIF preview, byte budget) and flash them
+  with automatic live ORIG snapshots, read-back verification and rollback.
+- **Firmware Lab (experimental)** — guarded backup probe/inspection,
+  manifest-driven delta patches (`fix_7e`, OSD palette, EDID/caps, OSD
+  polish) and one-click restore/revert, dry-run by default. Writing flash can
+  damage or brick the monitor; keep a verified 512 KiB backup off-device.
 - **Scriptable CLI** — read, write (verified by read-back), adjust, probe and
-  watch VCP controls, plus `rikosd fw status|inspect|manifest|bootanim`, with
-  JSON output.
-- **Custom OSD overlay daemon** — rounded cards with icons, progress bars,
-  accent color and auto-hide.
+  watch VCP controls, plus experimental `rikosd fw status|inspect|manifest|bootanim`,
+  with JSON output.
 - **Mock monitor** — try everything without hardware using `--mock`
   (including firmware dry-runs).
 - **Safe by default** — risky or unknown VCP codes stay blocked behind
@@ -56,13 +61,12 @@ see [Hardware notes](docs/hardware.md). Initial findings live in
 ./bin/rikosd buses
 ./bin/rikosd info
 ./bin/rikosd status
-./bin/rikosd set brightness 80 --osd
-./bin/rikosd adjust volume +5 --osd
-./bin/rikosd osd demo
+./bin/rikosd set brightness 80
+./bin/rikosd adjust volume +5
 ./bin/rikosd gui
-./bin/rikosd gui --page firmware     # open Firmware tab directly
+./bin/rikosd gui --page firmware     # open the experimental Firmware tab directly
 
-# Firmware lab / Boot Animation Studio (dry-run unless --write is passed):
+# EXPERIMENTAL firmware lab / Boot Animation Studio (dry-run unless --write is passed):
 ./bin/rikosd fw status
 ./bin/rikosd fw inspect
 ./bin/rikosd fw bootanim --style glider --theme linear --gif bootanim.gif
@@ -73,16 +77,15 @@ see [Hardware notes](docs/hardware.md). Initial findings live in
 ## Requirements and installation
 
 Linux with `i2c-dev` and Python 3.11+ (no pip packages for the controller,
-CLI, OSD, and firmware tooling). GUI/OSD additionally need PyGObject with
-GTK 4, libadwaita and GTK 3, plus `xrandr`. Boot Animation Studio
-and `rikosd fw bootanim` additionally need **Pillow** (`sudo apt install
-python3-pil` or `pip install Pillow`); `rikosd fw status|inspect|manifest`
-and the manifest patch/ISP tooling work without it, and the studio shows a
-clear hint when Pillow is missing.
+CLI, and firmware tooling). The GUI additionally needs PyGObject with GTK 4
+and libadwaita. Boot Animation Studio and `rikosd fw bootanim` additionally
+need **Pillow** (`sudo apt install python3-pil` or `pip install Pillow`);
+`rikosd fw status|inspect|manifest` and the manifest patch/ISP tooling work
+without it, and the studio shows a clear hint when Pillow is missing.
 
 ```bash
 sudo scripts/install-udev.sh           # persistent /dev/i2c access for local sessions
-scripts/install-user.sh                # optional: launcher, icon, systemd user OSD service
+scripts/install-user.sh                # optional: launcher, icon, desktop entry
 scripts/install-gnome-shortcuts.py     # optional: Super+Alt+Arrow hotkeys
 ```
 
@@ -103,10 +106,9 @@ Full details: [Installation guide](docs/installation.md).
 
 | Guide | Contents |
 |---|---|
-| [Installation](docs/installation.md) | Requirements, release bundle, I2C permissions/udev, desktop integration, systemd, hotkeys |
+| [Installation](docs/installation.md) | Requirements, release bundle, I2C permissions/udev, desktop integration, hotkeys |
 | [CLI reference](docs/cli.md) | Commands, `fw` firmware/boot-animation CLI, exit codes, safety rules, capabilities cache |
-| [GUI guide](docs/gui.md) | Pages (including Firmware Lab & Boot Animation Studio), screenshots, behaviour |
-| [Custom OSD](docs/osd.md) | Daemon commands, positioning, socket protocol |
+| [GUI guide](docs/gui.md) | Pages (including experimental Firmware Lab & Boot Animation Studio), screenshots, behaviour |
 | [Configuration](docs/configuration.md) | `config.toml` keys, environment variables, runtime files |
 | [Hardware notes](docs/hardware.md) | Tested hardware, verified VCP controls, limitations, firmware phase |
 | [Firmware research](docs/firmware.md) | RTD2556/RTD2556T ISP paths, flash backup prep, teardown checklist |
@@ -117,7 +119,7 @@ Full details: [Installation guide](docs/installation.md).
 ## Safety and license
 
 Writes to risky, read-only or unknown VCP codes are refused unless `--force`
-is passed. Day-to-day controller/CLI/OSD use is DDC/CI only; the optional
+is passed. Day-to-day controller/CLI use is DDC/CI only; the experimental
 Firmware Lab / `rikosd fw bootanim --write` path is dry-run by default,
 requires a verified 512 KiB backup, and flashes only after explicit
 confirmation with live `ORIG` validation, read-back verification and

@@ -2,10 +2,10 @@
 """Register optional GNOME keyboard shortcuts for RikOSD.
 
 Default bindings (Super+Alt+arrow keys):
-    <Super><Alt>Up     brightness +5 with OSD
-    <Super><Alt>Down   brightness -5 with OSD
-    <Super><Alt>Right  volume +5 with OSD
-    <Super><Alt>Left   volume -5 with OSD
+    <Super><Alt>Up     brightness +5
+    <Super><Alt>Down   brightness -5
+    <Super><Alt>Right  volume +5
+    <Super><Alt>Left   volume -5
 
 Usage:
     scripts/install-gnome-shortcuts.py            install
@@ -34,10 +34,10 @@ LAUNCHER = REPO_ROOT / "bin" / "rikosd"
 def shortcuts():
     exe = shlex.quote(str(LAUNCHER))
     return [
-        ("brightness-up", "RikOSD: Brightness up", "<Super><Alt>Up", f"{exe} adjust brightness +5 --osd"),
-        ("brightness-down", "RikOSD: Brightness down", "<Super><Alt>Down", f"{exe} adjust brightness -5 --osd"),
-        ("volume-up", "RikOSD: Volume up", "<Super><Alt>Right", f"{exe} adjust volume +5 --osd"),
-        ("volume-down", "RikOSD: Volume down", "<Super><Alt>Left", f"{exe} adjust volume -5 --osd"),
+        ("brightness-up", "RikOSD: Brightness up", "<Super><Alt>Up", f"{exe} adjust brightness +5"),
+        ("brightness-down", "RikOSD: Brightness down", "<Super><Alt>Down", f"{exe} adjust brightness -5"),
+        ("volume-up", "RikOSD: Volume up", "<Super><Alt>Right", f"{exe} adjust volume +5"),
+        ("volume-down", "RikOSD: Volume down", "<Super><Alt>Left", f"{exe} adjust volume -5"),
     ]
 
 

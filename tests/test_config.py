@@ -24,37 +24,27 @@ class ConfigLoadTests(unittest.TestCase):
     def test_missing_file_returns_defaults_copy(self):
         cfg = C.load_config(self.dir / "nope.toml")
         self.assertEqual(cfg, C.DEFAULTS)
-        cfg["osd"]["accent"] = "#000000"
-        self.assertEqual(C.DEFAULTS["osd"]["accent"], "#5ac8fa")
+        cfg["device"]["bus"] = 7
+        self.assertIsNone(C.DEFAULTS["device"]["bus"])
 
     def test_full_and_partial_merge(self):
         path = self.write(
             """
-[osd]
-accent = "#ff9f0a"
-hide_after_ms = 2500
-position = "top-right"
-margin = 20
-width = 520
-
 [device]
 bus = 9
+
+[profiles.night]
+brightness = 30
+volume = 10
 """
         )
-        cfg = C.load_config(path)
-        self.assertEqual(cfg["osd"]["accent"], "#ff9f0a")
-        self.assertEqual(cfg["osd"]["hide_after_ms"], 2500)
-        self.assertEqual(cfg["osd"]["position"], "top-right")
-        self.assertEqual(cfg["osd"]["margin"], 20)
-        self.assertEqual(cfg["osd"]["width"], 520)
+        cfg = C.load_config(path, strict=True)
         self.assertEqual(cfg["device"]["bus"], 9)
-        # Unspecified keys keep defaults.
-        self.assertEqual(cfg["osd"]["monitor"], "HDMI-1")
+        self.assertEqual(cfg["profiles"]["night"], {"brightness": 30, "volume": 10})
 
-        partial = self.write("[osd]\naccent = \"#123456\"\n", "partial.toml")
-        cfg = C.load_config(partial)
-        self.assertEqual(cfg["osd"]["accent"], "#123456")
-        self.assertEqual(cfg["osd"]["width"], 472)
+        partial = self.write("[profiles.night]\nbrightness = 50\n", "partial.toml")
+        cfg = C.load_config(partial, strict=True)
+        self.assertEqual(cfg["profiles"]["night"], {"brightness": 50})
         self.assertIsNone(cfg["device"]["bus"])
 
     def test_device_bus_coercion(self):
@@ -73,55 +63,20 @@ bus = 9
         with self.assertRaises(ConfigError):
             C.load_config(path, strict=True)
 
-    def test_invalid_position_corrected_or_rejected(self):
-        path = self.write('[osd]\nposition = "diagonal"\n')
-        stderr = io.StringIO()
-        with redirect_stderr(stderr):
-            cfg = C.load_config(path)
-        self.assertEqual(cfg["osd"]["position"], "bottom-center")
-        self.assertIn("invalid osd.position", stderr.getvalue())
-        with self.assertRaises(ConfigError):
-            C.load_config(path, strict=True)
-
-    def test_out_of_range_numbers(self):
-        path = self.write("[osd]\nhide_after_ms = 50\nmargin = -3\nwidth = 100\n")
-        stderr = io.StringIO()
-        with redirect_stderr(stderr):
-            cfg = C.load_config(path)
-        self.assertEqual(cfg["osd"]["hide_after_ms"], 1600)
-        self.assertEqual(cfg["osd"]["margin"], 64)
-        self.assertEqual(cfg["osd"]["width"], 472)
-        for bad in (
-            "[osd]\nhide_after_ms = 50\n",
-            "[osd]\nhide_after_ms = 999999\n",
-            "[osd]\nmargin = -1\n",
-            "[osd]\nwidth = 100\n",
-            '[osd]\nwidth = "wide"\n',
-            "[osd]\nhide_after_ms = true\n",
-        ):
-            p = self.write(bad, "badnum.toml")
-            with self.assertRaises(ConfigError, msg=bad):
-                C.load_config(p, strict=True)
-
-    def test_non_string_accent_resets_to_default(self):
-        path = self.write("[osd]\naccent = 123\n")
-        cfg = C.load_config(path)
-        self.assertEqual(cfg["osd"]["accent"], "#5ac8fa")
-
     def test_explicit_path_and_env_path(self):
-        path = self.write('[osd]\naccent = "#abcdef"\n')
+        path = self.write("[device]\nbus = 7\n")
         with mock.patch.dict(os.environ, {"RIKOSD_CONFIG": str(path)}):
             self.assertEqual(C.config_path(), path)
-            self.assertEqual(C.load_config()["osd"]["accent"], "#abcdef")
+            self.assertEqual(C.load_config()["device"]["bus"], 7)
 
     def test_env_override_for_config_path(self):
         env_path = self.dir / "env.toml"
-        env_path.write_text('[osd]\nwidth = 480\n')
-        explicit = self.write('[osd]\nwidth = 500\n')
+        env_path.write_text("[device]\nbus = 8\n")
+        explicit = self.write("[device]\nbus = 9\n")
         with mock.patch.dict(os.environ, {"RIKOSD_CONFIG": str(env_path)}):
-            self.assertEqual(C.load_config()["osd"]["width"], 480)
+            self.assertEqual(C.load_config()["device"]["bus"], 8)
             # Explicit argument wins over the environment.
-            self.assertEqual(C.load_config(explicit, strict=True)["osd"]["width"], 500)
+            self.assertEqual(C.load_config(explicit, strict=True)["device"]["bus"], 9)
 
 
 class BusAndMockHelperTests(unittest.TestCase):
@@ -158,8 +113,6 @@ class RuntimePathTests(unittest.TestCase):
                 self.assertEqual(path, Path(tmp) / "rikosd")
                 self.assertTrue(path.is_dir())
                 self.assertEqual(path.stat().st_mode & 0o777, 0o700)
-                self.assertEqual(C.socket_path(), path / "osd.sock")
-                self.assertEqual(C.daemon_log_path(), path / "osd.log")
                 self.assertEqual(C.bus_lock_path(9), path / "i2c-bus-9.lock")
 
     def test_runtime_dir_fallback_without_xdg(self):
@@ -183,11 +136,6 @@ class ProfileTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
         self.cfg_file = self.dir / "config.toml"
-
-    def test_top_left_position_is_valid(self):
-        self.cfg_file.write_text('[osd]\nposition = "top-left"\n')
-        cfg = C.load_config(self.cfg_file, strict=True)
-        self.assertEqual(cfg["osd"]["position"], "top-left")
 
     def test_config_profiles_and_validation(self):
         self.cfg_file.write_text(

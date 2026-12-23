@@ -33,13 +33,12 @@ from .features import (
     parse_value_for_set,
     safety_reason,
     spec_for,
-    value_fraction,
 )
 from .mock import MockTransport
 from .protocol import TimingReport, VcpResponse
 from .transport import I2CTransport
 
-# Ordered list of controls shown by `status`, the OSD daemon client and the GUI.
+# Ordered list of controls shown by `status` and the GUI.
 CONTROL_KEYS: tuple[str, ...] = (
     "brightness",
     "contrast",
@@ -56,15 +55,6 @@ CONTROL_KEYS: tuple[str, ...] = (
     "input_source",
     "language",
     "power_mode",
-)
-
-# Controls that make sense to show in the custom OSD overlay.
-OSD_KEYS: tuple[str, ...] = (
-    "brightness",
-    "contrast",
-    "sharpness",
-    "volume",
-    "color_preset",
 )
 
 # Safe writable controls captured/restored by scene profiles by default.
@@ -134,9 +124,6 @@ class Reading:
             self.max_value,
             color_temp_increment=color_temp_increment,
         )
-
-    def fraction(self) -> float | None:
-        return value_fraction(self.spec, self.value, self.max_value)
 
     def to_dict(self, *, color_temp_increment: int = 100) -> dict[str, Any]:
         return {

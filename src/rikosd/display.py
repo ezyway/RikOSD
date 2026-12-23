@@ -1,11 +1,9 @@
-"""Monitor discovery: I2C bus, EDID, controller identity and X11 geometry."""
+"""Monitor discovery: I2C bus, EDID and controller identity."""
 
 from __future__ import annotations
 
 import glob
 import os
-import re
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -29,21 +27,6 @@ class BusInfo:
     path: str
     adapter: str = ""
     mock: bool = False
-
-
-@dataclass
-class MonitorGeometry:
-    name: str
-    output: str
-    x: int
-    y: int
-    width: int
-    height: int
-    primary: bool = False
-
-    @property
-    def center(self) -> tuple[int, int]:
-        return (self.x + self.width // 2, self.y + self.height // 2)
 
 
 # ---------------------------------------------------------------------------
@@ -225,106 +208,3 @@ def find_edid_for_mode(mock: bool = False) -> tuple[str | None, EdidInfo | None]
             return str(captured), info
         return None, None
     return find_sysfs_edid()
-
-
-# ---------------------------------------------------------------------------
-# X11 monitor geometry (for placing the overlay on the portable monitor)
-# ---------------------------------------------------------------------------
-
-_XRANDR_MONITOR_RE = re.compile(
-    r"^\s*\d+:\s+([+*]*)(\S+)\s+(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)(?:\s+(\S+))?"
-)
-
-
-def list_x_monitors(display: str | None = None) -> list[MonitorGeometry]:
-    env = os.environ.copy()
-    if display:
-        env["DISPLAY"] = display
-    else:
-        env.setdefault("DISPLAY", ":0")
-    try:
-        proc = subprocess.run(
-            ["xrandr", "--listmonitors"],
-            capture_output=True,
-            text=True,
-            timeout=3,
-            env=env,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return []
-    if proc.returncode != 0:
-        return []
-    monitors: list[MonitorGeometry] = []
-    for line in proc.stdout.splitlines():
-        m = _XRANDR_MONITOR_RE.match(line)
-        if not m:
-            continue
-        flags, name, width, height, x, y, output = m.groups()
-        monitors.append(
-            MonitorGeometry(
-                name=name,
-                output=output or name,
-                x=int(x),
-                y=int(y),
-                width=int(width),
-                height=int(height),
-                primary="*" in (flags or ""),
-            )
-        )
-    return monitors
-
-
-def pick_x_monitor(
-    monitors: list[MonitorGeometry], preferred: str | None = "HDMI-1"
-) -> MonitorGeometry | None:
-    if not monitors:
-        return None
-    if preferred:
-        for mon in monitors:
-            if preferred in (mon.name, mon.output):
-                return mon
-    for mon in monitors:
-        if "HDMI" in mon.name.upper():
-            return mon
-    for mon in monitors:
-        if not mon.primary:
-            return mon
-    return monitors[-1]
-
-
-def compute_osd_position(
-    monitor: MonitorGeometry,
-    width: int,
-    height: int,
-    *,
-    position: str = "bottom-center",
-    margin: int = 64,
-) -> tuple[int, int]:
-    """Return top-left coordinates for an overlay of size width x height."""
-    pos = (position or "bottom-center").lower()
-    if pos == "bottom-right":
-        x = monitor.x + monitor.width - width - margin
-        y = monitor.y + monitor.height - height - margin
-    elif pos == "bottom-left":
-        x = monitor.x + margin
-        y = monitor.y + monitor.height - height - margin
-    elif pos == "top-center":
-        x = monitor.x + (monitor.width - width) // 2
-        y = monitor.y + margin
-    elif pos == "top-left":
-        x = monitor.x + margin
-        y = monitor.y + margin
-    elif pos == "top-right":
-        x = monitor.x + monitor.width - width - margin
-        y = monitor.y + margin
-    elif pos == "center":
-        x = monitor.x + (monitor.width - width) // 2
-        y = monitor.y + (monitor.height - height) // 2
-    else:  # bottom-center (default)
-        x = monitor.x + (monitor.width - width) // 2
-        y = monitor.y + monitor.height - height - margin
-    # Keep the card on the target monitor.
-    x = max(monitor.x, min(x, monitor.x + monitor.width - width))
-    y = max(monitor.y, min(y, monitor.y + monitor.height - height))
-    return x, y

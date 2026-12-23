@@ -1,4 +1,7 @@
-"""Safe firmware dev backend shared by the RikOSD GUI and CLI (`rikosd fw`).
+"""Experimental firmware backend shared by the RikOSD GUI and CLI (`rikosd fw`).
+
+EXPERIMENTAL: firmware writes can damage or brick the monitor. Keep an
+off-device copy of a verified 512 KiB backup and use at your own risk.
 
 Wraps `tools/firmware/` with strict safety defaults:
   - dry-run unless explicitly confirmed with `dry_run=False`
@@ -18,6 +21,11 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
+
+EXPERIMENTAL_NOTICE = (
+    "Firmware tooling is experimental — writing flash can damage or brick the "
+    "monitor. Keep a verified 512 KiB backup and use at your own risk."
+)
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 _FW_TOOLS = _REPO_ROOT / "tools" / "firmware"

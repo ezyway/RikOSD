@@ -14,8 +14,8 @@ scripts/test.sh                 # no hardware or display needed
 
 Requirements and setup are listed in the
 [installation guide](docs/installation.md#requirements). The CLI and tests
-need only Python 3.11+; the GUI and OSD additionally need PyGObject with GTK 4,
-libadwaita and GTK 3.
+need only Python 3.11+; the GUI additionally needs PyGObject with GTK 4 and
+libadwaita.
 
 ## Before opening a pull request
 
@@ -43,9 +43,10 @@ If you try RikOSD on another monitor:
 
 ## Safety
 
-RikOSD only uses standard DDC/CI commands. Firmware flashing is out of scope
-for this repository; any teardown or flash work must start with a full backup
-(see the firmware section of the README).
+Normal RikOSD use is standard DDC/CI only. Firmware tooling is experimental:
+writing flash can damage or brick the monitor, so any change to it must keep
+dry-run defaults, verified-backup gates and the JEDEC/WP#/restore safeguards,
+and documentation must keep the experimental warning prominent.
 
 ## License
 

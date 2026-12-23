@@ -55,8 +55,6 @@ class GuiHelperTests(unittest.TestCase):
             self.assertIn(code, FEATURES_BY_CODE)
         for code in gui.COMBO_CODES:
             self.assertIn(code, FEATURES_BY_CODE)
-        self.assertEqual(len(gui.OSD_SAMPLES), 5)
-        self.assertIsNone(gui.OSD_SAMPLES[3][2])  # color preset has no progress bar
 
     def test_profile_and_timing_helpers(self):
         from rikosd.protocol import TimingReport

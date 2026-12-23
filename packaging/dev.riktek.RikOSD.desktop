@@ -2,16 +2,16 @@
 Type=Application
 Name=RikOSD
 GenericName=Monitor Controller
-Comment=Control the Riitek portable monitor via DDC/CI and show a custom OSD
+Comment=Control the Riitek portable monitor via DDC/CI (experimental firmware tools included)
 Exec=rikosd gui
 Icon=dev.riktek.RikOSD
 Terminal=false
 Categories=Settings;HardwareSettings;Monitor;
-Keywords=monitor;ddc;ddci;ddcutil;brightness;contrast;volume;osd;riitek;portable;
+Keywords=monitor;ddc;ddci;ddcutil;brightness;contrast;volume;riitek;portable;
 StartupNotify=true
 StartupWMClass=rikosd
 Actions=firmware-studio;
 
 [Desktop Action firmware-studio]
-Name=Boot Animation & Firmware Studio
+Name=Firmware Lab & Boot Animation Studio (Experimental)
 Exec=rikosd gui --page firmware
